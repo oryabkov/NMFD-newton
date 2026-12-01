@@ -23,8 +23,16 @@
 
 #include <nmfd/mesh/device_mesh.h>
 
+#include "detail/polylen_static.h"
+
 #ifndef NMFD_DG_MAX_POLY_ORDER
 #    define NMFD_DG_MAX_POLY_ORDER 2
+#endif
+
+/// 1 - legacy diagonal-only basis mass matrix storage; 0 - full per-element blocks
+/// (required for curved elements where det(J) varies over quadrature points)
+#ifndef NMFD_DG_USE_DIAG_BASIS_MASS_MATRIX
+#    define NMFD_DG_USE_DIAG_BASIS_MASS_MATRIX 0
 #endif
 
 #ifndef NMFD_DEVICE_DG_BASIS_REFERENCE_ELEM_TYPES_N
@@ -179,6 +187,18 @@ struct device_dg_qubature_ref
     using basis_array_t = tensor1_array<T, Memory, dyn_dim>;
     /// Here 1st tensor dim is polylen (in fact, this is the same as monoms_basis_array, just for more readable view)
     using monoms_basis_array_t = tensor1_array<T, Memory, dyn_dim>;
+
+    /// Element basis mass matrix storage:
+    /// NMFD_DG_USE_DIAG_BASIS_MASS_MATRIX == 1 - diagonal only, 1st tensor dim is max_basis_size (legacy);
+    /// NMFD_DG_USE_DIAG_BASIS_MASS_MATRIX == 0 - full block, tensor dims are max_basis_size x max_basis_size
+#if NMFD_DG_USE_DIAG_BASIS_MASS_MATRIX
+    using mass_matrix_t = basis_array_t;
+#else
+    using mass_matrix_t = tensor2_array<T, Memory, dyn_dim, dyn_dim>;
+#endif
+
+    /// Compile-time upper bound of max_basis_size (polylen at NMFD_DG_MAX_POLY_ORDER)
+    static const int max_basis_size_static = detail::polylen_static<Dim, NMFD_DG_MAX_POLY_ORDER>::len;
 
     using elementwise_array_t = array<T, Memory>;
 
@@ -442,10 +462,19 @@ struct device_dg_qubature_ref
     template <class ForEach>
     void calc_basis_funcs_mass_matrix_diag( basis_array_t res_basis_funcs_mass_matrix_diag, const ForEach &for_each );
 
+    /// Fills element basis mass matrix (diagonal when NMFD_DG_USE_DIAG_BASIS_MASS_MATRIX == 1,
+    /// full max_basis_size x max_basis_size blocks otherwise). Kept apart from the legacy
+    /// calc_basis_funcs_mass_matrix_diag for backward compatibility.
+    template <class ForEach>
+    void calc_basis_funcs_mass_matrix( mass_matrix_t res_basis_funcs_mass_matrix, const ForEach &for_each );
+
+    /// Initializes element basis mass matrix storage for elems_n elements
+    void init_mass_matrix( mass_matrix_t &mass_matrix, ordinal_type elems_n, ordinal_type elems_i0 = 0 ) const;
+
     template <class Func, class ForEach>
     void calc_l2_local_proj(
-        bool ignore_mass_matrix, basis_array_t basis_funcs_mass_matrix_diag, Func f,
-        basis_array_t res_basis_funcs_mass_matrix_diag, const ForEach &for_each
+        bool ignore_mass_matrix, mass_matrix_t mass_matrix, Func f,
+        basis_array_t res_funcs_coeffs, const ForEach &for_each
     );
 
     template <class Func, class ForEach>

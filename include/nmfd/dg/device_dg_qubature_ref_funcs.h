@@ -18,6 +18,7 @@
 #define __NMFD_DEVICE_DG_QUBATURE_REF_FUNCS_H__
 
 #include <nmfd/mesh/cubature_reference.h>
+#include "detail/basis_mass_matrix.h"
 #include "detail/const_data_access.h"
 #include "detail/device_dg_basis_reference.h"
 #include "detail/polynom_indexing.h"
@@ -80,6 +81,7 @@ struct device_dg_qubature_ref_funcs
     using device_dg_reference_t  = device_dg_qubature_ref<T, Memory, Dim>;
     using elem_type_ord_t        = typename device_mesh_t::elem_type_ordinal_type;
     using basis_array_t          = typename device_dg_reference_t::basis_array_t;
+    using mass_matrix_t          = typename device_dg_reference_t::mass_matrix_t;
     using monoms_basis_array_t   = typename device_dg_reference_t::monoms_basis_array_t;
     using scalar_func_values_t   = typename device_dg_reference_t::scalar_func_values_t;
     using elementwise_array_t    = typename device_dg_reference_t::elementwise_array_t;
@@ -538,11 +540,51 @@ struct device_dg_qubature_ref_funcs
         }
     };
 
+#if NMFD_DG_USE_DIAG_BASIS_MASS_MATRIX
+    /// In diagonal mode mass_matrix_t is basis_array_t, so the legacy functor is reused as is
+    using calc_basis_funcs_mass_matrix = calc_basis_funcs_mass_matrix_diag;
+#else
+    /// This is per element functor
+    struct calc_basis_funcs_mass_matrix
+    {
+        FOR_EACH_FUNC_PARAMS_HELP( calc_basis_funcs_mass_matrix, mass_matrix_t, res_basis_funcs_mass_matrix )
+
+        __DEVICE_TAG__ void operator()( const Ord &i ) const
+        {
+            bool is_elem_linear = dg_ref().linearity_flags( i );
+
+            elem_type_ord_t elem_type      = mesh().get_elem_type( i );
+            Ord             pnts_n         = dg_ref().get_elem_qubature_pnts_n( i, elem_type );
+            T               lin_jacobi_det = dg_ref().coords_jacobs_dets( i );
+
+            for ( Ord basis_i = 0; basis_i < dg_ref().max_basis_size; ++basis_i )
+            {
+                for ( Ord basis_j = 0; basis_j < dg_ref().max_basis_size; ++basis_j )
+                {
+                    T res( 0 );
+                    for ( Ord pnt_i = 0; pnt_i < pnts_n; ++pnt_i )
+                    {
+                        T w = dg_ref().get_elem_qubature_weight( i, pnt_i, elem_type, is_elem_linear, lin_jacobi_det );
+
+                        T basis_val_i =
+                            dg_ref().get_basis_value_at_elem_qubature_pnt( i, basis_i, pnt_i, elem_type, is_elem_linear );
+                        T basis_val_j =
+                            dg_ref().get_basis_value_at_elem_qubature_pnt( i, basis_j, pnt_i, elem_type, is_elem_linear );
+
+                        res += basis_val_i * basis_val_j * w;
+                    }
+                    res_basis_funcs_mass_matrix( i, basis_i, basis_j ) = res;
+                }
+            }
+        }
+    };
+#endif
+
     template <bool calc_linear_elems, class FUNC>
     struct calc_l2_local_proj
     {
         FOR_EACH_FUNC_PARAMS_HELP(
-            calc_l2_local_proj, bool, ignore_mass_matrix, basis_array_t, basis_funcs_mass_matrix_diag, FUNC, f,
+            calc_l2_local_proj, bool, ignore_mass_matrix, mass_matrix_t, mass_matrix, FUNC, f,
             basis_array_t, res_funcs_coeffs
         )
 
@@ -557,6 +599,7 @@ struct device_dg_qubature_ref_funcs
             T               lin_jacobi_det  = dg_ref().coords_jacobs_dets( i );
             auto            elem_loc_coords = dg_ref().template get_elem_loc_coords_optional<calc_linear_elems>( i );
 
+#if NMFD_DG_USE_DIAG_BASIS_MASS_MATRIX
             for ( Ord basis_i = 0; basis_i < dg_ref().max_basis_size; ++basis_i )
             {
                 T res( 0 );
@@ -573,10 +616,45 @@ struct device_dg_qubature_ref_funcs
                     res += f_c * w;
                 }
                 if ( !ignore_mass_matrix )
-                    res_funcs_coeffs( i, basis_i ) = res / basis_funcs_mass_matrix_diag( i, basis_i );
+                    res_funcs_coeffs( i, basis_i ) = res / mass_matrix( i, basis_i );
                 else
                     res_funcs_coeffs( i, basis_i ) = res;
             }
+#else
+            static const int max_bs = device_dg_reference_t::max_basis_size_static;
+            const Ord        bs     = dg_ref().max_basis_size;
+
+            T b[max_bs];
+            for ( Ord basis_i = 0; basis_i < bs; ++basis_i )
+            {
+                T res( 0 );
+                for ( Ord pnt_i = 0; pnt_i < pnts_n; ++pnt_i )
+                {
+                    vec_t c = dg_ref().template get_elem_qubature_pnt<calc_linear_elems>(
+                        i, pnt_i, elem_type, elem_loc_coords, is_elem_linear
+                    );
+                    T w = dg_ref().get_elem_qubature_weight( i, pnt_i, elem_type, is_elem_linear, lin_jacobi_det );
+                    T basis_val =
+                        dg_ref().get_basis_value_at_elem_qubature_pnt( i, basis_i, pnt_i, elem_type, is_elem_linear );
+                    T func_val = f( c );
+                    T f_c      = basis_val * func_val;
+                    res += f_c * w;
+                }
+                b[basis_i] = res;
+            }
+
+            if ( !ignore_mass_matrix )
+            {
+                T m[max_bs][max_bs];
+                for ( Ord basis_i = 0; basis_i < bs; ++basis_i )
+                    for ( Ord basis_j = 0; basis_j < bs; ++basis_j )
+                        m[basis_i][basis_j] = mass_matrix( i, basis_i, basis_j );
+                detail::cholesky_solve_spd<T, max_bs>( m, b, static_cast<int>( bs ) );
+            }
+
+            for ( Ord basis_i = 0; basis_i < bs; ++basis_i )
+                res_funcs_coeffs( i, basis_i ) = b[basis_i];
+#endif
         }
     };
 

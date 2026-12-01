@@ -247,21 +247,45 @@ void device_dg_qubature_ref<T, Memory, Dim>::calc_basis_funcs_mass_matrix_diag(
 }
 
 template <class T, class Memory, int Dim>
+template <class ForEach>
+void device_dg_qubature_ref<T, Memory, Dim>::calc_basis_funcs_mass_matrix(
+    mass_matrix_t res_basis_funcs_mass_matrix, const ForEach &for_each
+)
+{
+    for_each(
+        typename device_dg_qubature_ref_funcs_t::calc_basis_funcs_mass_matrix( res_basis_funcs_mass_matrix ),
+        elems_i0, elems_i1
+    );
+}
+
+template <class T, class Memory, int Dim>
+void device_dg_qubature_ref<T, Memory, Dim>::init_mass_matrix(
+    mass_matrix_t &mass_matrix, ordinal_type elems_n, ordinal_type elems_i0
+) const
+{
+#if NMFD_DG_USE_DIAG_BASIS_MASS_MATRIX
+    mass_matrix.init( elems_n, max_basis_size, elems_i0, 0 );
+#else
+    mass_matrix.init( elems_n, max_basis_size, max_basis_size, elems_i0, 0, 0 );
+#endif
+}
+
+template <class T, class Memory, int Dim>
 template <class Func, class ForEach>
 void device_dg_qubature_ref<T, Memory, Dim>::calc_l2_local_proj(
-    bool ignore_mass_matrix, basis_array_t basis_funcs_mass_matrix_diag, Func f, basis_array_t res_funcs_coeffs,
+    bool ignore_mass_matrix, mass_matrix_t mass_matrix, Func f, basis_array_t res_funcs_coeffs,
     const ForEach &for_each
 )
 {
     for_each(
         typename device_dg_qubature_ref_funcs_t::template calc_l2_local_proj<true, Func>(
-            ignore_mass_matrix, basis_funcs_mass_matrix_diag, f, res_funcs_coeffs
+            ignore_mass_matrix, mass_matrix, f, res_funcs_coeffs
         ),
         elems_i0, elems_i1
     );
     for_each(
         typename device_dg_qubature_ref_funcs_t::template calc_l2_local_proj<false, Func>(
-            ignore_mass_matrix, basis_funcs_mass_matrix_diag, f, res_funcs_coeffs
+            ignore_mass_matrix, mass_matrix, f, res_funcs_coeffs
         ),
         elems_i0, elems_i1
     );
