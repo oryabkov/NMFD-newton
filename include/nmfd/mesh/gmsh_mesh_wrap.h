@@ -571,14 +571,29 @@ public:
 
             auto elem_type = get_elem_type( i_glob );
 
-            if ( elem_type == 4 )
+            /// NOTE view type tag is chosen by primary (linear) element type, so high order types are
+            /// written with the tag of their linear counterpart: type 11 - 10 node SS (get_elem_nodes
+            /// returns the full gmsh ordered node list) with the custom INTERPOLATION_SCHEME below.
+            /// Fallback if gmsh rejects 10 node SS with custom scheme: truncate view geometry to
+            /// 4 primary nodes (values/interpolation stay the same) - revisit at the curved geometry step.
+            switch ( get_gmsh_primary_elem_type( elem_type ) )
+            {
+            case 4:
                 stream << "SS(";
-            if ( elem_type == 5 )
+                break;
+            case 5:
                 stream << "SH(";
-            if ( elem_type == 6 )
+                break;
+            case 6:
                 stream << "SI(";
-            if ( elem_type == 7 )
+                break;
+            case 7:
                 stream << "SY(";
+                break;
+            default:
+                /// planar (2/3/9...) and other types keep existing behavior (no tag written)
+                break;
+            }
 
             get_elem_nodes( i_glob, nodes, &nodes_n );
             for ( Ord j = 0; j < nodes_n; ++j )
