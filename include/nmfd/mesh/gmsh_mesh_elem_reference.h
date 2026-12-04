@@ -21,6 +21,7 @@
 
 #include <scfd/utils/device_tag.h>
 #include <scfd/static_vec/vec.h>
+#include <scfd/static_mat/mat.h>
 
 //NOTE all element types, vertexes and faces enumerations, local coordinate systes are synced with gmsh system
 //for more visit http://gmsh.info/doc/texinfo/gmsh.html :
@@ -79,12 +80,12 @@ namespace mesh
 * Ordinal is also not needed (not much elements, int is more then enoght)
 */
 
-//TODO we don't account for these parameters (ElemTypesNum,...) below when initilize this
-//structure (i.e. we initialize data for hexahedra whatever ElemTypesNum equals)
-//if these macros somehow will be changed we can get some errors
-//on the other hand i don't see any porblems with storing ALL possible element types data
+//NOTE constructor below unconditionally initializes data for all supported element types
+//(currently 1..7, 9, 11), so template parameters must cover them
+//(ElemTypesNum >= 12, MaxVertsNum >= 10, FaceMaxVertsNum >= 6).
+//Quad family second order types (10, 16) and other high order types are still TODO.
 
-template <class T, int ElemTypesNum = 8, int MaxFacesNum = 6, int MaxVertsNum = 8, int FaceMaxVertsNum = 4>
+template <class T, int ElemTypesNum = 12, int MaxFacesNum = 6, int MaxVertsNum = 10, int FaceMaxVertsNum = 6>
 struct gmsh_mesh_elem_reference
 {
     using vec = scfd::static_vec::vec<T, 3>;
@@ -226,11 +227,73 @@ struct gmsh_mesh_elem_reference
             ref_to_phys( elem_type, elem_vertexes, get_face_vert( elem_type, face_i, i ), vertexes[i] );
         }
     }
+    //High order (curved) element types are mapped to their primary (linear) counterparts
+    //which share reference geometry (corners, faces enumeration) and cubature tables.
+    //TODO other high order types (10, 12, 13, 14, 16, 17, 18, 19, ...)
+    __DEVICE_TAG__ int get_primary_elem_type( int elem_type ) const
+    {
+        switch ( elem_type )
+        {
+        case 9:
+            return 2;
+        case 11:
+            return 4;
+        default:
+            return elem_type;
+        }
+    }
     __DEVICE_TAG__ bool is_3d( int elem_type ) const
     {
-        if ( ( elem_type == 2 ) || ( elem_type == 3 ) )
+        if ( ( elem_type == 2 ) || ( elem_type == 3 ) || ( elem_type == 9 ) )
             return false;
         return true;
+    }
+    //P2 (second order) nodal shape functions for tri6 (type 9) and tet10 (type 11) implemented
+    //via barycentric coordinates on the reference simplex: for space_dim == 3 (tet)
+    //lambda_0 = 1 - u - v - w, lambda_i = ref[i - 1] (i = 1..3);
+    //for space_dim == 2 (tri, planar, 3rd ref component is ignored)
+    //lambda_0 = 1 - u - v, lambda_i = ref[i - 1] (i = 1..2).
+    __DEVICE_TAG__ static T p2_lambda( int k, const vec &ref, int space_dim )
+    {
+        if ( k == 0 )
+        {
+            T res = T( 1.f ) - ref[0];
+            for ( int j = 1; j < space_dim; ++j )
+                res -= ref[j];
+            return res;
+        }
+        return ref[k - 1];
+    }
+    __DEVICE_TAG__ static T p2_lambda_der( int k, int j, int space_dim )
+    {
+        if ( j >= space_dim )
+            return T( 0.f );
+        if ( k == 0 )
+            return T( -1.f );
+        return ( k - 1 == j ? T( 1.f ) : T( 0.f ) );
+    }
+    //Mid-side node numbering follows gmsh edge tables:
+    //type 11 - nodes 4..9 on MTetrahedron edges_tetra {{0,1},{1,2},{2,0},{3,0},{3,2},{3,1}},
+    //type 9 - nodes 3..5 on MTriangle edges_tri {{0,1},{1,2},{2,0}}.
+    __DEVICE_TAG__ static void p2_edge_prim_verts( int elem_type, int edge_i, int &a, int &b )
+    {
+        if ( elem_type == 11 )
+        {
+            switch ( edge_i )
+            {
+            case 0: a = 0; b = 1; break;
+            case 1: a = 1; b = 2; break;
+            case 2: a = 2; b = 0; break;
+            case 3: a = 3; b = 0; break;
+            case 4: a = 3; b = 2; break;
+            default: a = 3; b = 1; break;
+            }
+        }
+        else /// elem_type == 9
+        {
+            a = edge_i;
+            b = ( edge_i + 1 ) % 3;
+        }
     }
     //TODO for now seems that it has too many if's clauses so it's better not use it frequently; for now it's used only in preface
     //unfortunatly i did not figure out how to make all this static (there is no template methods specialization inside template classes)
@@ -282,6 +345,19 @@ struct gmsh_mesh_elem_reference
             //TODO error else
             lin_res = ( T( 1.f ) + verts[elem_type][vert_i][2] * ref[2] ) / T( 2.f );
             return lin_res * tri_res;
+        }
+        else if ( ( elem_type == 9 ) || ( elem_type == 11 ) )
+        {
+            int space_dim      = ( elem_type == 11 ? 3 : 2 );
+            int prim_verts_num = ( elem_type == 11 ? 4 : 3 );
+            if ( vert_i < prim_verts_num )
+            {
+                T l = p2_lambda( vert_i, ref, space_dim );
+                return l * ( T( 2.f ) * l - T( 1.f ) );
+            }
+            int a, b;
+            p2_edge_prim_verts( elem_type, vert_i - prim_verts_num, a, b );
+            return T( 4.f ) * p2_lambda( a, ref, space_dim ) * p2_lambda( b, ref, space_dim );
         }
         else
         {
@@ -349,6 +425,18 @@ struct gmsh_mesh_elem_reference
             else
                 return lin_res * ( vert_i % 3 - 1 == j ? T( 1.f ) : T( 0.f ) );
         }
+        else if ( ( elem_type == 9 ) || ( elem_type == 11 ) )
+        {
+            int space_dim      = ( elem_type == 11 ? 3 : 2 );
+            int prim_verts_num = ( elem_type == 11 ? 4 : 3 );
+            if ( vert_i < prim_verts_num )
+                return ( T( 4.f ) * p2_lambda( vert_i, ref, space_dim ) - T( 1.f ) ) *
+                       p2_lambda_der( vert_i, j, space_dim );
+            int a, b;
+            p2_edge_prim_verts( elem_type, vert_i - prim_verts_num, a, b );
+            return T( 4.f ) * ( p2_lambda_der( a, j, space_dim ) * p2_lambda( b, ref, space_dim ) +
+                                p2_lambda( a, ref, space_dim ) * p2_lambda_der( b, j, space_dim ) );
+        }
         else
         {
             //TODO others
@@ -360,18 +448,19 @@ struct gmsh_mesh_elem_reference
     {
         if ( is_3d( elem_type ) )
         {
-            T J[3][3];
+            //NOTE det() returns SIGNED determinant (no fabs) - sign parity with affine path matters
+            scfd::static_mat::mat<T, 3, 3> J;
             for ( int i = 0; i < 3; ++i )
                 for ( int j = 0; j < 3; ++j )
                 {
-                    J[i][j] = T( 0.f );
+                    J( i, j ) = T( 0.f );
                     for ( int vert_i = 0; vert_i < get_verts_n( elem_type ); ++vert_i )
                     {
                         //TODO check order of i and j
-                        J[i][j] += vertexes[vert_i][i] * shape_func_der( elem_type, vert_i, ref, j );
+                        J( i, j ) += vertexes[vert_i][i] * shape_func_der( elem_type, vert_i, ref, j );
                     }
                 }
-            return mat33_det( J );
+            return scfd::static_mat::det( J );
         }
         else
         {
@@ -450,6 +539,34 @@ struct gmsh_mesh_elem_reference
                          vertexes[5][j] * shape_func( elem_type, 5, ref );
             }
         }
+        else if ( elem_type == 9 )
+        {
+            for ( int j = 0; j < 3; ++j )
+            {
+                res[j] = vertexes[0][j] * shape_func( elem_type, 0, ref ) +
+                         vertexes[1][j] * shape_func( elem_type, 1, ref ) +
+                         vertexes[2][j] * shape_func( elem_type, 2, ref ) +
+                         vertexes[3][j] * shape_func( elem_type, 3, ref ) +
+                         vertexes[4][j] * shape_func( elem_type, 4, ref ) +
+                         vertexes[5][j] * shape_func( elem_type, 5, ref );
+            }
+        }
+        else if ( elem_type == 11 )
+        {
+            for ( int j = 0; j < 3; ++j )
+            {
+                res[j] = vertexes[0][j] * shape_func( elem_type, 0, ref ) +
+                         vertexes[1][j] * shape_func( elem_type, 1, ref ) +
+                         vertexes[2][j] * shape_func( elem_type, 2, ref ) +
+                         vertexes[3][j] * shape_func( elem_type, 3, ref ) +
+                         vertexes[4][j] * shape_func( elem_type, 4, ref ) +
+                         vertexes[5][j] * shape_func( elem_type, 5, ref ) +
+                         vertexes[6][j] * shape_func( elem_type, 6, ref ) +
+                         vertexes[7][j] * shape_func( elem_type, 7, ref ) +
+                         vertexes[8][j] * shape_func( elem_type, 8, ref ) +
+                         vertexes[9][j] * shape_func( elem_type, 9, ref );
+            }
+        }
         else
         {
             //TODO
@@ -458,19 +575,31 @@ struct gmsh_mesh_elem_reference
 
     gmsh_mesh_elem_reference()
     {
-        faces_n[2] = 3;
-        faces_n[3] = 4;
-        faces_n[4] = 4;
-        faces_n[5] = 6;
-        faces_n[6] = 5;
-        faces_n[7] = 5;
+        faces_n[1]  = 0;
+        faces_n[2]  = 3;
+        faces_n[3]  = 4;
+        faces_n[4]  = 4;
+        faces_n[5]  = 6;
+        faces_n[6]  = 5;
+        faces_n[7]  = 5;
+        faces_n[8]  = 0;
+        //NOTE for planar elements faces are their edges (same convention as for type 2 above)
+        faces_n[9]  = 3;
+        faces_n[11] = 4;
 
-        prim_verts_n[2] = verts_n[2] = 3;
-        prim_verts_n[3] = verts_n[3] = 4;
-        prim_verts_n[4] = verts_n[4] = 4;
-        prim_verts_n[5] = verts_n[5] = 8;
-        prim_verts_n[6] = verts_n[6] = 6;
-        prim_verts_n[7] = verts_n[7] = 5;
+        prim_verts_n[1]  = verts_n[1]  = 2;
+        prim_verts_n[2]  = verts_n[2]  = 3;
+        prim_verts_n[3]  = verts_n[3]  = 4;
+        prim_verts_n[4]  = verts_n[4]  = 4;
+        prim_verts_n[5]  = verts_n[5]  = 8;
+        prim_verts_n[6]  = verts_n[6]  = 6;
+        prim_verts_n[7]  = verts_n[7]  = 5;
+        prim_verts_n[8]  = 2;
+        verts_n[8]       = 3;
+        prim_verts_n[9]  = 3;
+        verts_n[9]       = 6;
+        prim_verts_n[11] = 4;
+        verts_n[11]      = 10;
 
         //NOTE reference vertexes coordinates are taken
         //from gmsh source files, i.e. Geo/MTetrahedron.h, Geo/MHexahedron.h, etc (getNode method)
@@ -505,6 +634,31 @@ struct gmsh_mesh_elem_reference
         prim_verts[6][3] = verts[6][3] = vec( 0., 0., 1. );
         prim_verts[6][4] = verts[6][4] = vec( 1., 0., 1. );
         prim_verts[6][5] = verts[6][5] = vec( 0., 1., 1. );
+        //2-node line vertexes
+        prim_verts[1][0] = verts[1][0] = vec( -1., 0., 0. );
+        prim_verts[1][1] = verts[1][1] = vec( 1., 0., 0. );
+        //3-node line vertexes (gmsh MLine3, mid node is on the edge)
+        prim_verts[8][0] = verts[8][0] = vec( -1., 0., 0. );
+        prim_verts[8][1] = verts[8][1] = vec( 1., 0., 0. );
+        verts[8][2] = vec( 0., 0., 0. );
+        //6-node triangle vertexes (gmsh MTriangle6, mid-edge node numbering follows edges_tri {01,12,20})
+        prim_verts[9][0] = verts[9][0] = vec( 0., 0., 0. );
+        prim_verts[9][1] = verts[9][1] = vec( 1., 0., 0. );
+        prim_verts[9][2] = verts[9][2] = vec( 0., 1., 0. );
+        verts[9][3] = vec( .5, 0., 0. );
+        verts[9][4] = vec( .5, .5, 0. );
+        verts[9][5] = vec( 0., .5, 0. );
+        //10-node tetrahedron vertexes (gmsh MTetrahedron10, mid-edge node numbering follows edges_tetra {01,12,20,30,32,31})
+        prim_verts[11][0] = verts[11][0] = vec( 0., 0., 0. );
+        prim_verts[11][1] = verts[11][1] = vec( 1., 0., 0. );
+        prim_verts[11][2] = verts[11][2] = vec( 0., 1., 0. );
+        prim_verts[11][3] = verts[11][3] = vec( 0., 0., 1. );
+        verts[11][4] = vec( .5, 0., 0. );
+        verts[11][5] = vec( .5, .5, 0. );
+        verts[11][6] = vec( 0., .5, 0. );
+        verts[11][7] = vec( 0., 0., .5 );
+        verts[11][8] = vec( 0., .5, .5 );
+        verts[11][9] = vec( .5, 0., .5 );
         //TODO other types
 
         //faces types
@@ -528,6 +682,19 @@ struct gmsh_mesh_elem_reference
         face_elem_type[7][2] = 2;
         face_elem_type[7][3] = 2;
         face_elem_type[7][4] = 3;
+        //triangle edges are 2-node lines
+        face_elem_type[2][0] = 1;
+        face_elem_type[2][1] = 1;
+        face_elem_type[2][2] = 1;
+        //6-node triangle edges are 3-node lines
+        face_elem_type[9][0] = 8;
+        face_elem_type[9][1] = 8;
+        face_elem_type[9][2] = 8;
+        //10-node tetrahedron faces are 6-node triangles
+        face_elem_type[11][0] = 9;
+        face_elem_type[11][1] = 9;
+        face_elem_type[11][2] = 9;
+        face_elem_type[11][3] = 9;
         //TODO other types
 
         //NOTE faces enumeration and vertexes enumeration inside faces is taken
@@ -555,29 +722,29 @@ struct gmsh_mesh_elem_reference
         face_prim_verts_n[7][2] = face_verts_n[7][2] = 3;
         face_prim_verts_n[7][3] = face_verts_n[7][3] = 3;
         face_prim_verts_n[7][4] = face_verts_n[7][4] = 4;
+        //triangle edges (2-node lines)
+        face_prim_verts_n[2][0] = face_verts_n[2][0] = 2;
+        face_prim_verts_n[2][1] = face_verts_n[2][1] = 2;
+        face_prim_verts_n[2][2] = face_verts_n[2][2] = 2;
+        //6-node triangle edges (3-node lines, faces-as-edges convention)
+        face_prim_verts_n[9][0] = 2; face_verts_n[9][0] = 3;
+        face_prim_verts_n[9][1] = 2; face_verts_n[9][1] = 3;
+        face_prim_verts_n[9][2] = 2; face_verts_n[9][2] = 3;
+        //10-node tetrahedron faces (6-node triangles)
+        face_prim_verts_n[11][0] = 3; face_verts_n[11][0] = 6;
+        face_prim_verts_n[11][1] = 3; face_verts_n[11][1] = 6;
+        face_prim_verts_n[11][2] = 3; face_verts_n[11][2] = 6;
+        face_prim_verts_n[11][3] = 3; face_verts_n[11][3] = 6;
         /*face_verts_n[6][0] = 4;
         face_verts_n[6][1] = 4;
         face_verts_n[6][2] = 4;
         face_verts_n[6][3] = 4;
         face_verts_n[6][4] = 4;*/
 
-        /*face_verts[4][0][0] = 0;
-        face_verts[4][0][1] = 2;
-        face_verts[4][0][2] = 3;
-        face_verts[4][1][0] = 0;
-        face_verts[4][1][1] = 1;
-        face_verts[4][1][2] = 3;
-        face_verts[4][2][0] = 0;
-        face_verts[4][2][1] = 3;
-        face_verts[4][2][2] = 2;
-        face_verts[4][3][0] = 3;
-        face_verts[4][3][1] = 1;
-        face_verts[4][3][2] = 2;*/
-        //tetrahedron faces verts
-        //TODO first tetrahedron face in gmsh source is 0,2,1 (change for it?)
+        //tetrahedron faces verts (gmsh MTetrahedron faces_tetra {{0,2,1},{0,1,3},{0,3,2},{3,1,2}})
         face_prim_verts[4][0][0] = face_verts[4][0][0] = 0;
-        face_prim_verts[4][0][1] = face_verts[4][0][1] = 1;
-        face_prim_verts[4][0][2] = face_verts[4][0][2] = 2;
+        face_prim_verts[4][0][1] = face_verts[4][0][1] = 2;
+        face_prim_verts[4][0][2] = face_verts[4][0][2] = 1;
         face_prim_verts[4][1][0] = face_verts[4][1][0] = 0;
         face_prim_verts[4][1][1] = face_verts[4][1][1] = 1;
         face_prim_verts[4][1][2] = face_verts[4][1][2] = 3;
@@ -648,7 +815,50 @@ struct gmsh_mesh_elem_reference
         face_prim_verts[7][4][1] = face_verts[7][4][1] = 3;
         face_prim_verts[7][4][2] = face_verts[7][4][2] = 2;
         face_prim_verts[7][4][3] = face_verts[7][4][3] = 1;
-        //TODO other types
+        //triangle edges verts (gmsh MTriangle edges_tri {01,12,20}, 2-node lines)
+        face_prim_verts[2][0][0] = face_verts[2][0][0] = 0;
+        face_prim_verts[2][0][1] = face_verts[2][0][1] = 1;
+        face_prim_verts[2][1][0] = face_verts[2][1][0] = 1;
+        face_prim_verts[2][1][1] = face_verts[2][1][1] = 2;
+        face_prim_verts[2][2][0] = face_verts[2][2][0] = 2;
+        face_prim_verts[2][2][1] = face_verts[2][2][1] = 0;
+        //6-node triangle edges verts (edges_tri corners + mid-edge nodes)
+        face_prim_verts[9][0][0] = face_verts[9][0][0] = 0;
+        face_prim_verts[9][0][1] = face_verts[9][0][1] = 1;
+        face_verts[9][0][2] = 3;
+        face_prim_verts[9][1][0] = face_verts[9][1][0] = 1;
+        face_prim_verts[9][1][1] = face_verts[9][1][1] = 2;
+        face_verts[9][1][2] = 4;
+        face_prim_verts[9][2][0] = face_verts[9][2][0] = 2;
+        face_prim_verts[9][2][1] = face_verts[9][2][1] = 0;
+        face_verts[9][2][2] = 5;
+        //10-node tetrahedron faces verts
+        //(faces_tetra corners + MTetrahedron10::getFaceVertices mid-edge nodes per face edge)
+        face_prim_verts[11][0][0] = face_verts[11][0][0] = 0;
+        face_prim_verts[11][0][1] = face_verts[11][0][1] = 2;
+        face_prim_verts[11][0][2] = face_verts[11][0][2] = 1;
+        face_verts[11][0][3] = 6;
+        face_verts[11][0][4] = 5;
+        face_verts[11][0][5] = 4;
+        face_prim_verts[11][1][0] = face_verts[11][1][0] = 0;
+        face_prim_verts[11][1][1] = face_verts[11][1][1] = 1;
+        face_prim_verts[11][1][2] = face_verts[11][1][2] = 3;
+        face_verts[11][1][3] = 4;
+        face_verts[11][1][4] = 9;
+        face_verts[11][1][5] = 7;
+        face_prim_verts[11][2][0] = face_verts[11][2][0] = 0;
+        face_prim_verts[11][2][1] = face_verts[11][2][1] = 3;
+        face_prim_verts[11][2][2] = face_verts[11][2][2] = 2;
+        face_verts[11][2][3] = 7;
+        face_verts[11][2][4] = 8;
+        face_verts[11][2][5] = 6;
+        face_prim_verts[11][3][0] = face_verts[11][3][0] = 3;
+        face_prim_verts[11][3][1] = face_verts[11][3][1] = 1;
+        face_prim_verts[11][3][2] = face_verts[11][3][2] = 2;
+        face_verts[11][3][3] = 9;
+        face_verts[11][3][4] = 5;
+        face_verts[11][3][5] = 8;
+        //TODO other types (quad family second order: 10, 16 edge/face tables)
     }
 };
 

@@ -55,8 +55,9 @@ struct face_key
         {
             face_nodes[face_vert_i] = nodes[ref.get_face_prim_vert_i( elem_type, elem_face_i, face_vert_i )];
         }
-        //TODO looks strange
-        *this = face_key( ref.get_face_verts_n( elem_type, elem_face_i ), face_nodes );
+        //NOTE key is built from PRIMARY face nodes only - this is what makes face matching
+        //independent of face nodes count (high order faces match their linear counterparts)
+        *this = face_key( ref.get_face_prim_verts_n( elem_type, elem_face_i ), face_nodes );
     }
     template <class BasicMesh>
     bool check_has_virt_pair( const BasicMesh &mesh, Ord virt_pair_i ) const
