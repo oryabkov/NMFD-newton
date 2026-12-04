@@ -245,32 +245,68 @@ struct device_dg_qubature_ref_funcs
 
             dg_ref().et_qubature_pnts_n( i ) = elem_q_loc.get_pnts_n( vol_qub_order );
 
-            /// Calc volumentric et_qubature_weights
-            for ( int pnt_i = 0; pnt_i < elem_q_loc.get_pnts_n( vol_qub_order ); ++pnt_i )
+            if ( elem_type == 11 )
             {
-                dg_ref().et_qubature_weights( i, pnt_i ) = elem_q_loc.get_weight( vol_qub_order, pnt_i ) * det_J;
-
-                scfd::static_vec::vec<T, dim> ref_pnt;
-#pragma unroll
-                for ( int ii1 = 0; ii1 < dim; ++ii1 )
-                    ref_pnt[ii1] = elem_q_loc.get_pnt( vol_qub_order, pnt_i, ii1 );
-
-                scfd::static_vec::vec<T, dim> g_pnt;
-#pragma unroll
-                for ( int ii1 = 0; ii1 < dim; ++ii1 )
+                /// Straight second order tets: P2 shape funcs reproduce the corner based affine map
+                /// exactly, but go through the generic shape function path (per qubature point Jacobian)
+                /// to be ready for curved geometry (then linearity_flags must be switched off here too).
+                /// elems_vertexes upload already stores the full gmsh ordered node list (corners first)
+                typename elem_reference_t::vec nodes[10];
+                for ( int node_i = 0; node_i < 10; ++node_i )
                 {
-                    g_pnt[ii1] = c0[ii1];
-#pragma unroll
-                    for ( int ii2 = 0; ii2 < dim; ++ii2 )
-                    {
-                        g_pnt[ii1] += J( ii1, ii2 ) * ref_pnt[ii2];
-                    }
+                    vec_t node = mesh().elems_vertexes.get_vec( i, node_i );
+                    for ( int j = 0; j < dim; ++j )
+                        nodes[node_i][j] = node[j];
+                    for ( int j = dim; j < 3; ++j )
+                        nodes[node_i][j] = T( 0.f );
                 }
 
-#pragma unroll
-                for ( int ii1 = 0; ii1 < dim; ++ii1 )
+                /// Calc volumentric et_qubature_weights
+                for ( int pnt_i = 0; pnt_i < elem_q_loc.get_pnts_n( vol_qub_order ); ++pnt_i )
                 {
-                    dg_ref().et_qubature_pnts( i, pnt_i, ii1 ) = g_pnt[ii1];
+                    const auto &ref_pnt = elem_q_loc.get_pnt( vol_qub_order, pnt_i );
+
+                    /// NOTE signed determinant (no fabs) - sign parity with affine path
+                    T det_J_pnt                                     = elem_ref().ref_to_phys_jacob_det( elem_type, nodes, ref_pnt );
+                    dg_ref().et_qubature_weights( i, pnt_i )         = elem_q_loc.get_weight( vol_qub_order, pnt_i ) * det_J_pnt;
+
+                    typename elem_reference_t::vec g_pnt;
+                    elem_ref().ref_to_phys( elem_type, nodes, ref_pnt, g_pnt );
+                    for ( int ii1 = 0; ii1 < dim; ++ii1 )
+                    {
+                        dg_ref().et_qubature_pnts( i, pnt_i, ii1 ) = g_pnt[ii1];
+                    }
+                }
+            }
+            else
+            {
+                /// Calc volumentric et_qubature_weights
+                for ( int pnt_i = 0; pnt_i < elem_q_loc.get_pnts_n( vol_qub_order ); ++pnt_i )
+                {
+                    dg_ref().et_qubature_weights( i, pnt_i ) = elem_q_loc.get_weight( vol_qub_order, pnt_i ) * det_J;
+
+                    scfd::static_vec::vec<T, dim> ref_pnt;
+#pragma unroll
+                    for ( int ii1 = 0; ii1 < dim; ++ii1 )
+                        ref_pnt[ii1] = elem_q_loc.get_pnt( vol_qub_order, pnt_i, ii1 );
+
+                    scfd::static_vec::vec<T, dim> g_pnt;
+#pragma unroll
+                    for ( int ii1 = 0; ii1 < dim; ++ii1 )
+                    {
+                        g_pnt[ii1] = c0[ii1];
+#pragma unroll
+                        for ( int ii2 = 0; ii2 < dim; ++ii2 )
+                        {
+                            g_pnt[ii1] += J( ii1, ii2 ) * ref_pnt[ii2];
+                        }
+                    }
+
+#pragma unroll
+                    for ( int ii1 = 0; ii1 < dim; ++ii1 )
+                    {
+                        dg_ref().et_qubature_pnts( i, pnt_i, ii1 ) = g_pnt[ii1];
+                    }
                 }
             }
 
