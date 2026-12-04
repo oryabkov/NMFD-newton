@@ -253,6 +253,12 @@ struct gmsh_mesh_elem_reference
     //lambda_0 = 1 - u - v - w, lambda_i = ref[i - 1] (i = 1..3);
     //for space_dim == 2 (tri, planar, 3rd ref component is ignored)
     //lambda_0 = 1 - u - v, lambda_i = ref[i - 1] (i = 1..2).
+    //NOTE unlike other cases below there is no explicit source reference for this (vendored gmsh
+    //has no explicit TRI_6/TET_10 case in BasisFactory) - implementation was AI generated, human verified.
+    //Key correctness points, each easily verifiable by hand: N_i is a 2nd order polynomial of
+    //reference coordinates; N_i == 1 at its own reference node and N_i == 0 at every other node
+    //(Kronecker delta property); partition of unity sum_i N_i == 1.
+    //All of them are checked in test/mesh/test_gmsh_mesh_elem_reference.cpp.
     __DEVICE_TAG__ static T p2_lambda( int k, const vec &ref, int space_dim )
     {
         if ( k == 0 )
