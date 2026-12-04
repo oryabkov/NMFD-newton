@@ -80,6 +80,24 @@ namespace mesh
 * Ordinal is also not needed (not much elements, int is more then enoght)
 */
 
+//High order (curved) element types are mapped to their primary (linear) counterparts
+//which share reference geometry (corners, faces enumeration) and cubature tables.
+//Defined as a free function so that it is also usable from contexts without an element
+//reference instance (i.e. cubature_reference accessors).
+//TODO other high order types (10, 12, 13, 14, 16, 17, 18, 19, ...)
+__DEVICE_TAG__ inline int get_gmsh_primary_elem_type( int elem_type )
+{
+    switch ( elem_type )
+    {
+    case 9:
+        return 2;
+    case 11:
+        return 4;
+    default:
+        return elem_type;
+    }
+}
+
 //NOTE constructor below unconditionally initializes data for all supported element types
 //(currently 1..7, 9, 11), so template parameters must cover them
 //(ElemTypesNum >= 12, MaxVertsNum >= 10, FaceMaxVertsNum >= 6).
@@ -227,20 +245,10 @@ struct gmsh_mesh_elem_reference
             ref_to_phys( elem_type, elem_vertexes, get_face_vert( elem_type, face_i, i ), vertexes[i] );
         }
     }
-    //High order (curved) element types are mapped to their primary (linear) counterparts
-    //which share reference geometry (corners, faces enumeration) and cubature tables.
-    //TODO other high order types (10, 12, 13, 14, 16, 17, 18, 19, ...)
+    //see free function nmfd::mesh::get_gmsh_primary_elem_type comment
     __DEVICE_TAG__ int get_primary_elem_type( int elem_type ) const
     {
-        switch ( elem_type )
-        {
-        case 9:
-            return 2;
-        case 11:
-            return 4;
-        default:
-            return elem_type;
-        }
+        return nmfd::mesh::get_gmsh_primary_elem_type( elem_type );
     }
     __DEVICE_TAG__ bool is_3d( int elem_type ) const
     {

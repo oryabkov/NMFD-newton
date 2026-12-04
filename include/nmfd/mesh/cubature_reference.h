@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <scfd/utils/device_tag.h>
 #include <scfd/static_vec/vec.h>
+#include <nmfd/mesh/gmsh_mesh_elem_reference.h> /// get_gmsh_primary_elem_type
 
 //NOTE element types and local coordinate systems are synced with t_mesh_elem_reference_tml.h (and, accordingly, with gmsh)
 
@@ -957,30 +958,32 @@ struct cubature_reference
     /// TODO dirty hack!! won't work for 2d solver case
     elem_cubature_t cubatures[NMFD_MESH_CUBATURE_REFERENCE_ELEM_TYPES_N - 2];
 
+    /// NOTE high order element types are remapped to their primary (linear) counterparts
+    /// (cubatures table itself stores linear reference element cubatures for types 2..6 only)
     __DEVICE_TAG__ const elem_cubature_t &get_elem_cubature( int elem_type ) const
     {
-        return cubatures[elem_type - 2];
+        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 2];
     }
     __DEVICE_TAG__ unsigned char get_pnts_n( int elem_type, unsigned char order ) const
     {
-        return cubatures[elem_type - 2].pnts_n[order];
+        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 2].pnts_n[order];
     }
     __DEVICE_TAG__ T get_weight( int elem_type, unsigned char order, unsigned char pnt_i ) const
     {
-        return cubatures[elem_type - 2].weights[order][pnt_i];
+        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 2].weights[order][pnt_i];
     }
     //several interfaces to get cubature points coordinates
     __DEVICE_TAG__ const vec_t &get_pnt( int elem_type, unsigned char order, unsigned char pnt_i ) const
     {
-        return cubatures[elem_type - 2].pnts[order][pnt_i];
+        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 2].pnts[order][pnt_i];
     }
     __DEVICE_TAG__ void get_pnt( int elem_type, unsigned char order, unsigned char pnt_i, vec_t &res ) const
     {
-        res = cubatures[elem_type - 2].pnts[order][pnt_i];
+        res = cubatures[get_gmsh_primary_elem_type( elem_type ) - 2].pnts[order][pnt_i];
     }
     __DEVICE_TAG__ T get_pnt( int elem_type, unsigned char order, unsigned char pnt_i, unsigned char j ) const
     {
-        return cubatures[elem_type - 2].pnts[order][pnt_i][j];
+        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 2].pnts[order][pnt_i][j];
     }
 
 

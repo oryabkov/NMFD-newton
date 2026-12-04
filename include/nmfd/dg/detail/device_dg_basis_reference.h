@@ -7,6 +7,7 @@
 #include "polylen_static.h"
 
 #include <nmfd/dg/device_dg_qubature_ref.h>
+#include <nmfd/mesh/gmsh_mesh_elem_reference.h> /// get_gmsh_primary_elem_type
 
 namespace nmfd
 {
@@ -74,7 +75,8 @@ struct device_dg_basis_reference
 
     __DEVICE_TAG__ const elem_ref_t &get_elem_basis_ref( int elem_type ) const
     {
-        return elem_refs[elem_type];
+        /// NOTE high order element types use reference basis of their primary (linear) counterparts
+        return elem_refs[nmfd::mesh::get_gmsh_primary_elem_type( elem_type )];
     }
 
     /*void init()

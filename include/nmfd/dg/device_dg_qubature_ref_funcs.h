@@ -119,7 +119,10 @@ struct device_dg_qubature_ref_funcs
             vec_t c0;
 
             /// TODO planar elements
-            if ( elem_type == 4 ) // tetrahedral
+            /// NOTE straight second order tets (type 11) share the corner based affine frame of type 4
+            /// (elems_vertexes stores full gmsh ordered node list, corners first; mid nodes are exact
+            /// corner midpoints while geometry stays straight)
+            if ( ( elem_type == 4 ) || ( elem_type == 11 ) ) // tetrahedral
             {
                 for ( int j = 0; j < 3; j++ )
                 {
@@ -310,7 +313,9 @@ struct device_dg_qubature_ref_funcs
             vec_t                            c0;
 
             /// TODO 1d elements
-            if ( face_type == 2 ) // triangle
+            /// NOTE straight second order tri6 faces (type 9) share the 3 primary node affine frame of
+            /// type 2 (faces_vertexes stores primary corners first; straight faces are planar)
+            if ( ( face_type == 2 ) || ( face_type == 9 ) ) // triangle
             {
                 for ( int j = 0; j < 2; j++ )
                 {
