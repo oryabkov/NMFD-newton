@@ -85,6 +85,7 @@ CUDACOMPILER = nvcc
 CUDA_LIB_PATH =
 endif
 
+CUDA_SOLVER_LIBS = -lcublas -lcusolver
 
 # ----- MPI -----
 
