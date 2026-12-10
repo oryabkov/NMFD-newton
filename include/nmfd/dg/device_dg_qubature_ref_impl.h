@@ -32,15 +32,15 @@
     {                                                                                                                  \
     namespace detail                                                                                                   \
     {                                                                                                                  \
-    DEFINE_CONSTANT_BUFFER( (mesh::gmsh_mesh_elem_reference<T>), elem_ref )                                            \
-    DEFINE_CONSTANT_BUFFER( (mesh::cubature_reference<MAX_POLY_ORDER * 2 + 1, T>), cub_ref )                           \
+    DEFINE_CONSTANT_BUFFER( (mesh::gmsh_mesh_elem_reference<T, DIM>), elem_ref )                                       \
+    DEFINE_CONSTANT_BUFFER( (mesh::cubature_reference<MAX_POLY_ORDER * 2 + 1, T, DIM>), cub_ref )                      \
     DEFINE_CONSTANT_BUFFER( (device_dg_basis_reference<T, DIM, MAX_POLY_ORDER>), basis_ref )                           \
     DEFINE_CONSTANT_BUFFER( (mesh::device_mesh<T, MEMORY, DIM, ORD>), mesh )                                           \
     DEFINE_CONSTANT_BUFFER( (device_dg_qubature_ref<T, MEMORY, DIM>), dg_qubature_ref )                                \
     template <>                                                                                                        \
     void copy_data_to_const_buf<T, MEMORY, DIM, ORD, MAX_POLY_ORDER>(                                                  \
-        const mesh::gmsh_mesh_elem_reference<T>                   &elem_ref_,                                          \
-        const mesh::cubature_reference<MAX_POLY_ORDER * 2 + 1, T> &cub_ref_,                                           \
+        const mesh::gmsh_mesh_elem_reference<T, DIM>                   &elem_ref_,                                     \
+        const mesh::cubature_reference<MAX_POLY_ORDER * 2 + 1, T, DIM> &cub_ref_,                                      \
         const device_dg_basis_reference<T, DIM, MAX_POLY_ORDER>   &basis_ref_,                                         \
         const mesh::device_mesh<T, MEMORY, DIM, ORD>              &device_mesh_,                                       \
         const device_dg_qubature_ref<T, MEMORY, DIM>              &dg_qubature_ref_                                    \
@@ -53,12 +53,12 @@
         COPY_TO_CONSTANT_BUFFER( dg_qubature_ref, dg_qubature_ref_ );                                                  \
     }                                                                                                                  \
     template <>                                                                                                        \
-    __DEVICE_TAG__ const mesh::gmsh_mesh_elem_reference<T> &get_elem_ref<T>()                                          \
+    __DEVICE_TAG__ const mesh::gmsh_mesh_elem_reference<T, DIM> &get_elem_ref<T, DIM>()                                \
     {                                                                                                                  \
         return elem_ref();                                                                                             \
     }                                                                                                                  \
     template <>                                                                                                        \
-    __DEVICE_TAG__ const mesh::cubature_reference<MAX_POLY_ORDER * 2 + 1, T> &get_cub_ref<T>()                         \
+    __DEVICE_TAG__ const mesh::cubature_reference<MAX_POLY_ORDER * 2 + 1, T, DIM> &get_cub_ref<T, DIM>()               \
     {                                                                                                                  \
         return cub_ref();                                                                                              \
     }                                                                                                                  \
@@ -92,8 +92,8 @@ namespace detail
 
 template <class T, class Memory, int Dim, class Ord, int MaxPolyOrder>
 void copy_data_to_const_buf(
-    const mesh::gmsh_mesh_elem_reference<T>                 &elem_ref_,
-    const mesh::cubature_reference<MaxPolyOrder * 2 + 1, T> &cub_ref_,
+    const mesh::gmsh_mesh_elem_reference<T, Dim>                 &elem_ref_,
+    const mesh::cubature_reference<MaxPolyOrder * 2 + 1, T, Dim> &cub_ref_,
     const device_dg_basis_reference<T, Dim, MaxPolyOrder>   &basis_ref_,
     const mesh::device_mesh<T, Memory, Dim, Ord>            &device_mesh_,
     const device_dg_qubature_ref<T, Memory, Dim>            &dg_qubature_ref_
@@ -367,8 +367,8 @@ void device_dg_qubature_ref<T, Memory, Dim>::init(
     if ( faces_qub_order > poly_order * 2 + 1 )
         throw std::runtime_error( "device_dg_qubature_ref::init: faces_qub_order <= poly_order*2+1 is violated" );
 
-    using elem_reference_t  = mesh::gmsh_mesh_elem_reference<T>;
-    using qub_reference_t   = mesh::cubature_reference<NMFD_DG_MAX_POLY_ORDER * 2 + 1, T>;
+    using elem_reference_t  = mesh::gmsh_mesh_elem_reference<T, Dim>;
+    using qub_reference_t   = mesh::cubature_reference<NMFD_DG_MAX_POLY_ORDER * 2 + 1, T, Dim>;
     using basis_reference_t = detail::device_dg_basis_reference<T, Dim, NMFD_DG_MAX_POLY_ORDER>;
 
     this->poly_order         = poly_order;

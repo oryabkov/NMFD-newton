@@ -30,14 +30,14 @@ namespace dg
 namespace detail
 {
 
-template <class T>
-__DEVICE_TAG__ const mesh::gmsh_mesh_elem_reference<T> &get_elem_ref()
+template <class T, int Dim>
+__DEVICE_TAG__ const mesh::gmsh_mesh_elem_reference<T, Dim> &get_elem_ref()
 {
     //TODO some kind of error
 }
 
-template <class T>
-__DEVICE_TAG__ const mesh::cubature_reference<NMFD_DG_MAX_POLY_ORDER * 2 + 1, T> &get_cub_ref()
+template <class T, int Dim>
+__DEVICE_TAG__ const mesh::cubature_reference<NMFD_DG_MAX_POLY_ORDER * 2 + 1, T, Dim> &get_cub_ref()
 {
     //TODO some kind of error
 }

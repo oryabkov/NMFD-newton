@@ -21,9 +21,9 @@
 namespace
 {
 
-using elem_ref_t = nmfd::mesh::gmsh_mesh_elem_reference<double>;
+using elem_ref_t = nmfd::mesh::gmsh_mesh_elem_reference<double, 3>;
 using vec_t      = elem_ref_t::vec;
-using cubature_t = nmfd::mesh::cubature_reference<4, double>;
+using cubature_t = nmfd::mesh::cubature_reference<4, double, 3>;
 
 int failures = 0;
 
@@ -442,9 +442,12 @@ void test_type9_surface_metric( const elem_ref_t &ref )
 
 void test_primary_map_and_is_3d( const elem_ref_t &ref )
 {
+    check( ref.get_primary_elem_type( 8 ) == 1, "get_primary_elem_type(8) == 1" );
     check( ref.get_primary_elem_type( 9 ) == 2, "get_primary_elem_type(9) == 2" );
+    check( ref.get_primary_elem_type( 10 ) == 3, "get_primary_elem_type(10) == 3" );
     check( ref.get_primary_elem_type( 11 ) == 4, "get_primary_elem_type(11) == 4" );
-    for ( int t = 1; t <= 8; ++t )
+    check( ref.get_primary_elem_type( 12 ) == 5, "get_primary_elem_type(12) == 5" );
+    for ( int t = 1; t <= 7; ++t )
     {
         char name[128];
         std::snprintf( name, sizeof( name ), "get_primary_elem_type(%d) is identity", t );
@@ -459,6 +462,11 @@ void test_primary_map_and_is_3d( const elem_ref_t &ref )
     check( ref.is_3d( 5 ), "is_3d(5) == true" );
     check( ref.is_3d( 6 ), "is_3d(6) == true" );
     check( ref.is_3d( 11 ), "is_3d(11) == true" );
+    check( ref.is_3d( 12 ), "is_3d(12) == true" );
+    check( ref.is_2d( 9 ), "is_2d(9) == true" );
+    check( ref.is_2d( 10 ), "is_2d(10) == true" );
+    check( !ref.is_2d( 11 ), "is_2d(11) == false" );
+    check( !ref.is_2d( 12 ), "is_2d(12) == false" );
 }
 
 } /// namespace

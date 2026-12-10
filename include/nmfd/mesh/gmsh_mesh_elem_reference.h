@@ -89,10 +89,16 @@ __DEVICE_TAG__ inline int get_gmsh_primary_elem_type( int elem_type )
 {
     switch ( elem_type )
     {
+    case 8:
+        return 1;
     case 9:
         return 2;
+    case 10:
+        return 3;
     case 11:
         return 4;
+    case 12:
+        return 5;
     default:
         return elem_type;
     }
@@ -103,10 +109,16 @@ __DEVICE_TAG__ inline int get_gmsh_primary_elem_type( int elem_type )
 //(ElemTypesNum >= 12, MaxVertsNum >= 10, FaceMaxVertsNum >= 6).
 //Quad family second order types (10, 16) and other high order types are still TODO.
 
-template <class T, int ElemTypesNum = 12, int MaxFacesNum = 6, int MaxVertsNum = 10, int FaceMaxVertsNum = 6>
+template <class T, int Dim, int ElemTypesNum = 12, int MaxFacesNum = 6, int MaxVertsNum = 10, int FaceMaxVertsNum = 6>
 struct gmsh_mesh_elem_reference
 {
-    using vec = scfd::static_vec::vec<T, 3>;
+    static const int dim = Dim;
+
+    //NOTE pretending vec_t has the same dimension as solver/mesh dims for now
+    using vec = scfd::static_vec::vec<T, Dim>;
+
+    static const int max_verts_n      = MaxVertsNum;
+    static const int face_max_verts_n = FaceMaxVertsNum;
 
     int faces_n[ElemTypesNum];
     int verts_n[ElemTypesNum];
@@ -252,9 +264,18 @@ struct gmsh_mesh_elem_reference
     }
     __DEVICE_TAG__ bool is_3d( int elem_type ) const
     {
-        if ( ( elem_type == 2 ) || ( elem_type == 3 ) || ( elem_type == 9 ) )
-            return false;
-        return true;
+        //NOTE only volume element types; face/line types (1, 2, 3, 8, 9, 10...) are not 3d
+        if ( ( elem_type == 4 ) || ( elem_type == 5 ) || ( elem_type == 6 ) || ( elem_type == 7 ) ||
+             ( elem_type == 11 ) || ( elem_type == 12 ) )
+            return true;
+        return false; //TODO other 3d high order volume types (13 prism15, 14 pyra13, 15 hexa27) when supported
+    }
+    __DEVICE_TAG__ bool is_2d( int elem_type ) const
+    {
+        //NOTE types with 2d reference element (tri/quad families) embedded in higher dim space
+        if ( ( elem_type == 2 ) || ( elem_type == 3 ) || ( elem_type == 9 ) || ( elem_type == 10 ) )
+            return true;
+        return false; //TODO quad family check whether correct when implemented
     }
     //P2 (second order) nodal shape functions for tri6 (type 9) and tet10 (type 11) implemented
     //via barycentric coordinates on the reference simplex: for space_dim == 3 (tet)
@@ -329,6 +350,24 @@ struct gmsh_mesh_elem_reference
             return ( T( 1.f ) + verts[elem_type][vert_i][0] * ref[0] ) *
                    ( T( 1.f ) + verts[elem_type][vert_i][1] * ref[1] ) / T( 4.f );
         }
+        else if ( elem_type == 1 )
+        {
+            // LINE2: nodes at xi = -1, +1
+            if ( vert_i == 0 )
+                return ( T( 1.f ) - ref[0] ) / T( 2.f );
+            else if ( vert_i == 1 )
+                return ( T( 1.f ) + ref[0] ) / T( 2.f ); //TODO else ERROR
+        }
+        else if ( elem_type == 8 )
+        {
+            // LINE3: nodes at xi = -1, +1, middle at 0
+            if ( vert_i == 0 )
+                return ref[0] * ( ref[0] - T( 1.f ) ) / T( 2.f );
+            else if ( vert_i == 1 )
+                return ref[0] * ( ref[0] + T( 1.f ) ) / T( 2.f );
+            else if ( vert_i == 2 )
+                return T( 1.f ) - ref[0] * ref[0]; //TODO else ERROR
+        }
         else if ( elem_type == 4 )
         {
             if ( vert_i == 0 )
@@ -401,6 +440,25 @@ struct gmsh_mesh_elem_reference
                     res *= ( T( 1.f ) + verts[elem_type][vert_i][jj] * ref[jj] );
             return res / T( 4.f );
         }
+        else if ( elem_type == 1 )
+        {
+            // LINE2: dN/dxi = -1/2, +1/2
+            if ( j != 0 )
+                return T( 0.f );
+            return ( vert_i == 0 ? T( -0.5 ) : T( 0.5 ) ); //TODO else ERROR
+        }
+        else if ( elem_type == 8 )
+        {
+            // LINE3: dN/dxi at xi = -1, +1, middle
+            if ( j != 0 )
+                return T( 0.f );
+            if ( vert_i == 0 )
+                return ref[0] - T( 0.5 );
+            else if ( vert_i == 1 )
+                return ref[0] + T( 0.5 );
+            else if ( vert_i == 2 )
+                return T( -2.f ) * ref[0]; //TODO else ERROR
+        }
         else if ( elem_type == 4 )
         {
             if ( vert_i == 0 )
@@ -457,7 +515,8 @@ struct gmsh_mesh_elem_reference
         }
     }
     //TODO we use pointer to vec   here which is unaccaptable for __device__ code
-    //for 2d elements eembedded in 3d this is not actualy Jacobian but rather metric multiplier that appears in surface integral
+    //for element types embedded one or more dimensions lower this is not Jacobian determinant,
+    //but the measure (surface metric for 2d types, tangent norm for 1d types) used in integrals
     __DEVICE_TAG__ T ref_to_phys_jacob_det( int elem_type, const vec *vertexes, const vec &ref ) const
     {
         if ( is_3d( elem_type ) )
@@ -476,23 +535,50 @@ struct gmsh_mesh_elem_reference
                 }
             return scfd::static_mat::det( J );
         }
-        else
+        else if ( is_2d( elem_type ) )
         {
-            vec r_u, r_v;
-            for ( int i = 0; i < 3; ++i )
-            {
-                r_u[i] = T( 0.f );
-                r_v[i] = T( 0.f );
-                for ( int vert_i = 0; vert_i < get_verts_n( elem_type ); ++vert_i )
-                {
-                    //TODO check order of i and j
-                    r_u[i] += vertexes[vert_i][i] * shape_func_der( elem_type, vert_i, ref, 0 );
-                    r_v[i] += vertexes[vert_i][i] * shape_func_der( elem_type, vert_i, ref, 1 );
-                }
-            }
+            vec r_u = elem_tangent( elem_type, vertexes, ref, 0 );
+            vec r_v = elem_tangent( elem_type, vertexes, ref, 1 );
             T E = scalar_prod( r_u, r_u ), G = scalar_prod( r_v, r_v ), F = scalar_prod( r_u, r_v );
             return sqrt( E * G - F * F );
         }
+        else
+        {
+            //1d types (line family): length measure - tangent norm
+            vec r_u = elem_tangent( elem_type, vertexes, ref, 0 );
+            return sqrt( scalar_prod( r_u, r_u ) );
+        }
+    }
+    /// j-th component (j = 0..Dim-1) of the tangent of the elem map r(ref) at the ref point
+    /// (valid for any elem type - the tangent lives in the ambient Dim-dimensional space)
+    __DEVICE_TAG__ vec elem_tangent( int elem_type, const vec *vertexes, const vec &ref, int j ) const
+    {
+        vec res;
+        for ( int i = 0; i < Dim; ++i )
+        {
+            res[i] = T( 0.f );
+            for ( int vert_i = 0; vert_i < get_verts_n( elem_type ); ++vert_i )
+                res[i] += vertexes[vert_i][i] * shape_func_der( elem_type, vert_i, ref, j );
+        }
+        return res;
+    }
+    /// normal in physical coordinates to the elem map of an element embedded one dimension lower
+    /// than Dim (face/line); orientation follows the vertexes order (no elem center check here)
+    __DEVICE_TAG__ vec embedded_elem_norm( int elem_type, const vec *vertexes, const vec &ref ) const
+    {
+        vec   res;
+        vec   t_u = elem_tangent( elem_type, vertexes, ref, 0 );
+        if constexpr ( Dim == 3 )
+        {
+            vec t_v = elem_tangent( elem_type, vertexes, ref, 1 );
+            res     = vector_prod( t_u, t_v );
+        }
+        else
+        {
+            res[0] = t_u[1];
+            res[1] = -t_u[0];
+        }
+        return res;
     }
     //TODO see shape_func comment and ref_to_phys_jacob_det comment
     //NOTE for plananr elements 3rd component in reference coordinates is simply ignored
@@ -563,6 +649,23 @@ struct gmsh_mesh_elem_reference
                          vertexes[3][j] * shape_func( elem_type, 3, ref ) +
                          vertexes[4][j] * shape_func( elem_type, 4, ref ) +
                          vertexes[5][j] * shape_func( elem_type, 5, ref );
+            }
+        }
+        else if ( elem_type == 1 )
+        {
+            for ( int j = 0; j < 3; ++j )
+            {
+                res[j] = vertexes[0][j] * shape_func( elem_type, 0, ref ) +
+                         vertexes[1][j] * shape_func( elem_type, 1, ref );
+            }
+        }
+        else if ( elem_type == 8 )
+        {
+            for ( int j = 0; j < 3; ++j )
+            {
+                res[j] = vertexes[0][j] * shape_func( elem_type, 0, ref ) +
+                         vertexes[1][j] * shape_func( elem_type, 1, ref ) +
+                         vertexes[2][j] * shape_func( elem_type, 2, ref );
             }
         }
         else if ( elem_type == 11 )

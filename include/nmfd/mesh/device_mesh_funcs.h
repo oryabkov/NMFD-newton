@@ -77,7 +77,7 @@ struct device_mesh_funcs
     using scalar           = T;
     using sc_tr            = scfd::utils::scalar_traits<scalar>;
     using t_vec            = scfd::static_vec::vec<scalar, dim>;
-    using t_elem_reference = gmsh_mesh_elem_reference<T>;
+    using t_elem_reference = gmsh_mesh_elem_reference<T, dim>;
 
     using device_mesh_t = device_mesh<T, Memory, Dim, Ord>;
 
@@ -87,7 +87,30 @@ struct device_mesh_funcs
     }
     static __DEVICE_TAG__ const t_elem_reference &elem_ref()
     {
-        return get_elem_ref<T>();
+        return get_elem_ref<T, dim>();
+    }
+
+    using cub_reference_t = cubature_reference<NMFD_DEVICE_MESH_CUBATURE_ORDER, scalar, dim>;
+
+    static __DEVICE_TAG__ const cub_reference_t &cub_ref()
+    {
+        return nmfd::mesh::detail::get_cub_ref<scalar, dim>();
+    }
+
+    /// reference coordinates of element barycenter - average of all reference vertices
+    static __DEVICE_TAG__ t_vec elem_barycenter_ref( int elem_type )
+    {
+        t_vec res;
+        for ( int k = 0; k < dim; ++k )
+            res[k] = scalar( 0.f );
+        int verts_n = elem_ref().get_verts_n( elem_type );
+        for ( int vert_i = 0; vert_i < verts_n; ++vert_i )
+            for ( int k = 0; k < dim; ++k )
+                res[k] += elem_ref().get_vert( elem_type, vert_i, k );
+        scalar inv_verts_n = scalar( 1.f ) / scalar( verts_n );
+        for ( int k = 0; k < dim; ++k )
+            res[k] *= inv_verts_n;
+        return res;
     }
 
     struct calc_center
@@ -312,7 +335,48 @@ struct device_mesh_funcs
                 }
                 else
                 {
-                    // are there any elements with 5 verteces per face?
+                    // generic shape funcs based calc for higher order faces (and 2d edges):
+                    // face area (edge length for 2d elements) is a cubature integral of the surface metric,
+                    // normal - from the face map tangents at the face reference barycenter
+                    int face_type = elem_ref().get_face_elem_type( elem_type, face_j );
+
+                    t_vec face_verts[t_elem_reference::face_max_verts_n];
+                    for ( int face_vert_j = 0; face_vert_j < face_verteces_number; face_vert_j++ )
+                    {
+                        int vert_j = elem_ref().get_face_vert_i( elem_type, face_j, face_vert_j );
+                        mesh().elems_vertexes.get_vec( face_verts[face_vert_j], i, vert_j );
+                    }
+
+                    const cub_reference_t &cub = cub_ref();
+                    scalar                 face_area = scalar( 0.f );
+                    int    pnts_n    = cub.get_pnts_n( face_type, NMFD_DEVICE_MESH_CUBATURE_ORDER );
+                    for ( int p = 0; p < pnts_n; ++p )
+                    {
+                        t_vec  ref_p;
+                        cub.get_pnt( face_type, NMFD_DEVICE_MESH_CUBATURE_ORDER, p, ref_p );
+                        face_area += sc_tr::abs( cub.get_weight( face_type, NMFD_DEVICE_MESH_CUBATURE_ORDER, p ) *
+                                     elem_ref().ref_to_phys_jacob_det( face_type, face_verts, ref_p ) );
+                    }
+
+                    t_vec bary_ref = elem_barycenter_ref( face_type );
+
+                    // physical point of the face barycenter (for normal orientation check)
+                    t_vec face_point;
+                    elem_ref().ref_to_phys( face_type, face_verts, bary_ref, face_point );
+
+                    t_vec normal_vector = elem_ref().embedded_elem_norm( face_type, face_verts, bary_ref );
+
+                    t_vec elem_center;
+                    mesh().elems_centers.get_vec( elem_center, i );
+                    t_vec vertex_center_vector = elem_center - face_point;
+                    normal_vector = check_orientation_of_a_normal_vector( normal_vector, vertex_center_vector );
+
+                    scalar normal_vector_norm = normal_vector.norm2();
+                    for ( int d = 0; d < dim; ++d )
+                    {
+                        mesh().elems_faces_norms( i, face_j, d ) = normal_vector[d] / normal_vector_norm;
+                    }
+                    mesh().elems_faces_areas( i, face_j ) = face_area;
                 }
             }
         }
@@ -410,7 +474,7 @@ struct device_mesh_funcs
                 }
                 mesh().elems_vols( i, 0 ) = get_tetrahedron_volume( m );
             }
-            if ( elem_type == 5 )
+            else if ( elem_type == 5 )
             {
                 // hexahedron
                 scalar hexahedron_volume = scalar( 0.f );
@@ -448,7 +512,7 @@ struct device_mesh_funcs
                 }
                 mesh().elems_vols( i, 0 ) = hexahedron_volume;
             }
-            if ( elem_type == 6 )
+            else if ( elem_type == 6 )
             {
                 // prism
                 scalar prism_volume = scalar( 0.f );
@@ -507,7 +571,7 @@ struct device_mesh_funcs
                 }
                 mesh().elems_vols( i, 0 ) = prism_volume;
             }
-            if ( elem_type == 7 )
+            else if ( elem_type == 7 )
             {
                 // pyramid
                 int   number_of_faces = elem_ref().get_faces_n( elem_type );
@@ -578,6 +642,33 @@ struct device_mesh_funcs
 
                 mesh().elems_vols( i, 0 ) =
                     volume_of_4_tetraheda_from_4_verteces_and_center( verteces, face_center, vertex_pinacle_coords );
+            }
+            else
+            {
+                // generic shape funcs based volume (area for 2d elements):
+                // cubature integral of abs( element map Jacobian determinant )
+                int verts_n = elem_ref().get_verts_n( elem_type );
+                if ( !( verts_n > 0 && verts_n <= t_elem_reference::max_verts_n ) )
+                {
+                    //TODO add error
+                }
+                t_vec verts[t_elem_reference::max_verts_n];
+                for ( int vert_j = 0; vert_j < verts_n; ++vert_j )
+                {
+                    mesh().elems_vertexes.get_vec( verts[vert_j], i, vert_j );
+                }
+
+                const cub_reference_t &cub = cub_ref();
+                scalar vol = scalar( 0.f );
+                int    pnts_n = cub.get_pnts_n( elem_type, NMFD_DEVICE_MESH_CUBATURE_ORDER );
+                for ( int p = 0; p < pnts_n; ++p )
+                {
+                    t_vec ref_p;
+                    cub.get_pnt( elem_type, NMFD_DEVICE_MESH_CUBATURE_ORDER, p, ref_p );
+                    vol += sc_tr::abs( cub.get_weight( elem_type, NMFD_DEVICE_MESH_CUBATURE_ORDER, p ) *
+                                       elem_ref().ref_to_phys_jacob_det( elem_type, verts, ref_p ) );
+                }
+                mesh().elems_vols( i, 0 ) = vol;
             }
         }
     };

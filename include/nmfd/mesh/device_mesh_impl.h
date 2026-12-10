@@ -33,14 +33,17 @@
     namespace detail                                                                                                   \
     {                                                                                                                  \
     DEFINE_CONSTANT_BUFFER( (device_mesh<T, MEMORY, DIM, ORD>), mesh )                                                 \
-    DEFINE_CONSTANT_BUFFER( (gmsh_mesh_elem_reference<T>), elem_ref )                                                  \
+    DEFINE_CONSTANT_BUFFER( (gmsh_mesh_elem_reference<T, DIM>), elem_ref )                                             \
+    DEFINE_CONSTANT_BUFFER( (cubature_reference<NMFD_DEVICE_MESH_CUBATURE_ORDER, T, DIM>), cub_ref )                   \
     template <>                                                                                                        \
     void copy_data_to_const_buf<T, MEMORY, DIM, ORD>(                                                                  \
-        const gmsh_mesh_elem_reference<T> &elem_ref_, const device_mesh<T, MEMORY, DIM, ORD> &device_mesh_             \
+        const gmsh_mesh_elem_reference<T, DIM> &elem_ref_, const device_mesh<T, MEMORY, DIM, ORD> &device_mesh_        \
     )                                                                                                                  \
     {                                                                                                                  \
+        cubature_reference<NMFD_DEVICE_MESH_CUBATURE_ORDER, T, DIM> cub_ref_;                                          \
         COPY_TO_CONSTANT_BUFFER( elem_ref, elem_ref_ );                                                                \
         COPY_TO_CONSTANT_BUFFER( mesh, device_mesh_ );                                                                 \
+        COPY_TO_CONSTANT_BUFFER( cub_ref, cub_ref_ );                                                                  \
     }                                                                                                                  \
     template <>                                                                                                        \
     const device_mesh<T, MEMORY, DIM, ORD> &get_mesh<T, MEMORY, DIM, ORD>()                                            \
@@ -48,9 +51,14 @@
         return mesh();                                                                                                 \
     }                                                                                                                  \
     template <>                                                                                                        \
-    const gmsh_mesh_elem_reference<T> &get_elem_ref<T>()                                                               \
+    const gmsh_mesh_elem_reference<T, DIM> &get_elem_ref<T, DIM>()                                                     \
     {                                                                                                                  \
         return elem_ref();                                                                                             \
+    }                                                                                                                  \
+    template <>                                                                                                        \
+    const cubature_reference<NMFD_DEVICE_MESH_CUBATURE_ORDER, T, DIM> &get_cub_ref<T, DIM>()                           \
+    {                                                                                                                  \
+        return cub_ref();                                                                                              \
     }                                                                                                                  \
     }                                                                                                                  \
     }                                                                                                                  \
@@ -67,7 +75,7 @@ namespace detail
 
 template <class T, class Memory, int Dim, class Ord>
 void copy_data_to_const_buf(
-    const gmsh_mesh_elem_reference<T> &elem_ref_, const device_mesh<T, Memory, Dim, Ord> &device_mesh_
+    const gmsh_mesh_elem_reference<T, Dim> &elem_ref_, const device_mesh<T, Memory, Dim, Ord> &device_mesh_
 )
 {
     //TODO some kind of error
@@ -86,7 +94,7 @@ void device_mesh<T, Memory, Dim, Ord>::init_elems_data(
     using mat_t            = scfd::static_mat::mat<T, dim, dim>;
     using host_mesh_t      = host_mesh<BasicMesh>;
     using host_ordinal     = typename host_mesh_t::ordinal_type;
-    using elem_reference_t = gmsh_mesh_elem_reference<T>;
+    using elem_reference_t = gmsh_mesh_elem_reference<T, Dim>;
 
     //n_cv = _n_cv; n_cv_all = _n_cv_all; i0 = _i0;
     own_elems_range.n  = map_e.get_size();
@@ -595,7 +603,7 @@ void device_mesh<T, Memory, Dim, Ord>::init_faces_data(
     using vec_t            = scfd::static_vec::vec<T, dim>;
     using host_mesh_t      = host_mesh<BasicMesh>;
     using host_ordinal     = typename host_mesh_t::ordinal_type;
-    using elem_reference_t = gmsh_mesh_elem_reference<T>;
+    using elem_reference_t = gmsh_mesh_elem_reference<T, Dim>;
 
     own_faces_range.n  = map_f.get_size();
     own_faces_range.i0 = 0;

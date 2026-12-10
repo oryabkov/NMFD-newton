@@ -203,10 +203,11 @@ __DEVICE_TAG__ int get_face_cubature_reference_max_pnts_n( int max_order )
     }
 }
 
-template <int max_order, class T>
+template <int max_order, class T, int Dim>
 struct elem_cubature_reference
 {
-    typedef scfd::static_vec::vec<T, 3> vec_t;
+    //NOTE pretending vec_t has the same dimension as solver/mesh dims for now
+    typedef scfd::static_vec::vec<T, Dim> vec_t;
 
     static const int max_pnts_n = cubature_reference_max_pnts_n<max_order>::value;
 
@@ -238,6 +239,51 @@ struct elem_cubature_reference
         return pnts[order][pnt_i][j];
     }
 
+    void __init_line()
+    {
+        //1d cubature on [-1, 1]; zero unused reference components for all orders and points
+        //NOTE cubature table contains all elem types up to Dim dimensions (lines too for Dim >= 2)
+        for ( int order = 0; order <= max_order; ++order )
+            for ( int pnt_i = 0; pnt_i < max_pnts_n; ++pnt_i )
+                for ( int j = 1; j < Dim; ++j )
+                    pnts[order][pnt_i][j] = T( 0.f );
+
+        //orders 0, 1 - single point at 0 (midpoint rule)
+        pnts_n[0] = 1;
+        weights[0][0] = T( 2.f );
+        pnts[0][0][0] = T( 0.f );
+        pnts_n[1] = 1;
+        weights[1][0] = T( 2.f );
+        pnts[1][0][0] = T( 0.f );
+        if ( max_order == 1 )
+            return;
+        if ( max_order > 5 )
+            throw std::runtime_error( "elem_cubature_reference::__init_line : not supported order" );
+        //orders 2, 3 - 2-point Gauss rule (exact through cubic)
+        const T x_gauss_2 = sqrt( T( 1.f ) / T( 3.f ) );
+        for ( int order = 2; order <= max_order && order <= 3; ++order )
+        {
+            pnts_n[order]     = 2;
+            weights[order][0] = T( 1.f );
+            weights[order][1] = T( 1.f );
+            pnts[order][0][0] = -x_gauss_2;
+            pnts[order][1][0] = x_gauss_2;
+        }
+        if ( max_order == 2 )
+            return;
+        //orders 4, 5 - 3-point Gauss rule (exact through quintic)
+        const T x_gauss_3 = sqrt( T( 3.f ) / T( 5.f ) );
+        for ( int order = 4; order <= max_order; ++order )
+        {
+            pnts_n[order]     = 3;
+            weights[order][0] = T( 5.f ) / T( 9.f );
+            weights[order][1] = T( 8.f ) / T( 9.f );
+            weights[order][2] = T( 5.f ) / T( 9.f );
+            pnts[order][0][0] = -x_gauss_3;
+            pnts[order][1][0] = T( 0.f );
+            pnts[order][2][0] = x_gauss_3;
+        }
+    }
     void __init_triangle()
     {
         //all W_XX are normalized to one but area of reference triangle is 0.5, so i simply multiply them on 0.5
@@ -944,46 +990,46 @@ struct elem_cubature_reference
 
 //ISSUE what about dimension? divide it or make it 'all in one'?
 //NOTE it's recommended to use methods accessors instead of directly accessing arrays
-template <int max_order, class T>
+template <int max_order, class T, int Dim>
 struct cubature_reference
 {
-    typedef scfd::static_vec::vec<T, 3>                 vec_t;
-    typedef elem_cubature_reference<max_order, T> elem_cubature_t;
+    //NOTE pretending vec_t has the same dimension as solver/mesh dims for now
+    typedef scfd::static_vec::vec<T, Dim>          vec_t;
+    typedef elem_cubature_reference<max_order, T, Dim> elem_cubature_t;
 
     static const int max_pnts_n = cubature_reference_max_pnts_n<max_order>::value;
 
     /*int       pnts_n[NMFD_MESH_CUBATURE_REFERENCE_ELEM_TYPES_N][max_order+1];
     T       weights[NMFD_MESH_CUBATURE_REFERENCE_ELEM_TYPES_N][max_order+1][max_pnts_n];
     vec_t       pnts[NMFD_MESH_CUBATURE_REFERENCE_ELEM_TYPES_N][max_order+1][max_pnts_n];*/
-    /// TODO dirty hack!! won't work for 2d solver case
-    elem_cubature_t cubatures[NMFD_MESH_CUBATURE_REFERENCE_ELEM_TYPES_N - 2];
+    elem_cubature_t cubatures[NMFD_MESH_CUBATURE_REFERENCE_ELEM_TYPES_N - 1];
 
     /// NOTE high order element types are remapped to their primary (linear) counterparts
-    /// (cubatures table itself stores linear reference element cubatures for types 2..6 only)
+    /// (cubatures table stores rules for primary types 1..6: line, triangle, quad, tetra, hexa, prism)
     __DEVICE_TAG__ const elem_cubature_t &get_elem_cubature( int elem_type ) const
     {
-        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 2];
+        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 1];
     }
     __DEVICE_TAG__ unsigned char get_pnts_n( int elem_type, unsigned char order ) const
     {
-        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 2].pnts_n[order];
+        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 1].pnts_n[order];
     }
     __DEVICE_TAG__ T get_weight( int elem_type, unsigned char order, unsigned char pnt_i ) const
     {
-        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 2].weights[order][pnt_i];
+        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 1].weights[order][pnt_i];
     }
     //several interfaces to get cubature points coordinates
     __DEVICE_TAG__ const vec_t &get_pnt( int elem_type, unsigned char order, unsigned char pnt_i ) const
     {
-        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 2].pnts[order][pnt_i];
+        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 1].pnts[order][pnt_i];
     }
     __DEVICE_TAG__ void get_pnt( int elem_type, unsigned char order, unsigned char pnt_i, vec_t &res ) const
     {
-        res = cubatures[get_gmsh_primary_elem_type( elem_type ) - 2].pnts[order][pnt_i];
+        res = cubatures[get_gmsh_primary_elem_type( elem_type ) - 1].pnts[order][pnt_i];
     }
     __DEVICE_TAG__ T get_pnt( int elem_type, unsigned char order, unsigned char pnt_i, unsigned char j ) const
     {
-        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 2].pnts[order][pnt_i][j];
+        return cubatures[get_gmsh_primary_elem_type( elem_type ) - 1].pnts[order][pnt_i][j];
     }
 
 
@@ -995,12 +1041,13 @@ struct cubature_reference
         cubatures[4].__init_tetrahedron();
         cubatures[5].__init_hexahedron();
         cubatures[6].__init_prism();*/
-        /// TODO dirty hack!! won't work for 2d solver case
-        cubatures[0].__init_triangle();
-        cubatures[1].__init_quad();
-        cubatures[2].__init_tetrahedron();
-        cubatures[3].__init_hexahedron();
-        cubatures[4].__init_prism();
+        /// NOTE table indexed by primary elem type - 1 (see get_gmsh_primary_elem_type)
+        cubatures[0].__init_line();
+        cubatures[1].__init_triangle();
+        cubatures[2].__init_quad();
+        cubatures[3].__init_tetrahedron();
+        cubatures[4].__init_hexahedron();
+        cubatures[5].__init_prism();
         //TODO other types
     }
 };

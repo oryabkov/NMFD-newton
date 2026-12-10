@@ -73,8 +73,8 @@ struct device_dg_qubature_ref_funcs
     using sc_tr                  = scfd::utils::scalar_traits<scalar>;
     using mat_t                  = scfd::static_mat::mat<scalar, dim, dim>;
     using vec_t                  = scfd::static_vec::vec<scalar, dim>;
-    using elem_reference_t       = mesh::gmsh_mesh_elem_reference<T>;
-    using qub_reference_t        = mesh::cubature_reference<MaxPolyOrder * 2 + 1, T>;
+    using elem_reference_t       = mesh::gmsh_mesh_elem_reference<T, Dim>;
+    using qub_reference_t        = mesh::cubature_reference<MaxPolyOrder * 2 + 1, T, Dim>;
     using basis_elem_reference_t = detail::device_dg_basis_elem_reference<T, Dim, MaxPolyOrder>;
     using basis_reference_t      = detail::device_dg_basis_reference<T, Dim, MaxPolyOrder>;
     using device_mesh_t          = mesh::device_mesh<T, Memory, Dim, Ord>;
@@ -88,11 +88,11 @@ struct device_dg_qubature_ref_funcs
 
     static __DEVICE_TAG__ const elem_reference_t &elem_ref()
     {
-        return get_elem_ref<T>();
+        return get_elem_ref<T, Dim>();
     }
     static __DEVICE_TAG__ const qub_reference_t &cub_ref()
     {
-        return get_cub_ref<T>();
+        return get_cub_ref<T, Dim>();
     }
     static __DEVICE_TAG__ const basis_reference_t &basis_ref()
     {

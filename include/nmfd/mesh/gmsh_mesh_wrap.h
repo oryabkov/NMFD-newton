@@ -61,7 +61,7 @@ public:
     using ordinal_type             = Ord;
     using elem_type_ordinal_type   = int;
     using partitioner_type         = PartElems;
-    using mesh_elem_reference_type = gmsh_mesh_elem_reference<T>;
+    using mesh_elem_reference_type = gmsh_mesh_elem_reference<T, Dim>;
 
     static const int          dim        = Dim;
     static const ordinal_type special_id = std::numeric_limits<ordinal_type>::max();
