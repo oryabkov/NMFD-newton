@@ -22,6 +22,7 @@
 #include <map>
 #include <limits>
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <gmsh/GmshGlobal.h>
 #include <gmsh/GModel.h>
@@ -572,10 +573,11 @@ public:
             auto elem_type = get_elem_type( i_glob );
 
             /// NOTE view type tag is chosen by primary (linear) element type, so high order types are
-            /// written with the tag of their linear counterpart: type 11 - 10 node SS (get_elem_nodes
-            /// returns the full gmsh ordered node list) with the custom INTERPOLATION_SCHEME below.
-            /// Fallback if gmsh rejects 10 node SS with custom scheme: truncate view geometry to
-            /// 4 primary nodes (values/interpolation stay the same) - revisit at the curved geometry step.
+            /// written with the tag of their linear counterpart. The script SS/SH/... records hardwire
+            /// the node count per type (4 for tets, 8 for hexes, ...), so geometry is truncated to
+            /// primary (corner) nodes; values stay monomial coefficients with the custom
+            /// INTERPOLATION_SCHEME below. This legacy output is not renderable as a correct field
+            /// for high order elements - use msh41_element_node_data_scalar_output for that.
             switch ( get_gmsh_primary_elem_type( elem_type ) )
             {
             case 4:
@@ -595,7 +597,7 @@ public:
                 break;
             }
 
-            get_elem_nodes( i_glob, nodes, &nodes_n );
+            get_elem_prim_nodes( i_glob, nodes, &nodes_n );
             for ( Ord j = 0; j < nodes_n; ++j )
             {
                 T coords[dim];
@@ -660,6 +662,93 @@ public:
         //fflush(stream);
 
         //fclose(stream);
+    }
+
+    /// Writes an MSH 4.1 file: source mesh sections ($MeshFormat/$Entities/$Nodes/$Elements of fn_)
+    /// copied verbatim, then an appended $ElementNodeData section with scalar values at all nodes of
+    /// every element. Values are the monomial expansion (basis_array: monomial coefficients in
+    /// reference coordinates, exponents[mon_i * dim + j]) evaluated at reference positions of element
+    /// nodes in gmsh vertex order (mesh_elem_reference_). Element tags match the $Elements section
+    /// tags. Needs reference vertex positions defined in gmsh_mesh_elem_reference (types 4, 5, 6, 11).
+    template <class HostArray, class Map>
+    void msh41_element_node_data_scalar_output(
+        const std::string &f_name, const std::string &v_name, const HostArray &basis_array, const Map &map,
+        const Ord *exponents
+    ) const
+    {
+        std::ifstream in_stream( fn_.c_str(), std::ifstream::in );
+        if ( !in_stream )
+            throw std::runtime_error( "msh41_element_node_data_scalar_output: cannot open source mesh " + fn_ );
+        std::string mesh_text;
+        {
+            char buf[ 65536 ];
+            while ( in_stream.read( buf, sizeof( buf ) ) || in_stream.gcount() > 0 )
+                mesh_text.append( buf, ( std::streamsize )in_stream.gcount() );
+        }
+        in_stream.close();
+
+        const std::string end_elements_tag = "$EndElements";
+        if ( mesh_text.find( end_elements_tag ) == std::string::npos )
+            throw std::runtime_error(
+                "msh41_element_node_data_scalar_output: no " + end_elements_tag + " section in " + fn_
+            );
+
+        Ord polylen = basis_array.template get_dim<1>();
+
+        std::ofstream stream( f_name.c_str(), std::ofstream::out | std::ofstream::trunc );
+        if ( !stream )
+            throw std::runtime_error( "msh41_element_node_data_scalar_output: cannot open " + f_name );
+
+        stream.write( mesh_text.data(), ( std::streamsize )mesh_text.size() );
+        stream.precision( 16 );
+        stream << std::scientific;
+
+        stream << "$ElementNodeData" << std::endl;
+        /// NOTE the vendored gmsh reader (PView::readMSHViewData, PViewIO.cpp) is line-oriented
+        /// here: one fgets per tag count and per tag, so every header token must stay on its own
+        /// line (record lines below are token-based and may share a line). Do not pack.
+        stream << "1" << std::endl;
+        stream << "\"" << v_name << "\"" << std::endl;
+        stream << "1" << std::endl;
+        stream << "0" << std::endl;
+        stream << "3" << std::endl;
+        stream << "0" << std::endl;
+        stream << "1" << std::endl;
+        stream << map.get_size() << std::endl;
+
+        for ( Ord i_ = 0; i_ < map.get_size(); ++i_ )
+        {
+            Ord i_glob = map.own_glob_ind( i_ ), i_loc = map.own_loc_ind( i_ );
+
+            auto elem_type = get_elem_type( i_glob );
+            if ( elem_type != 4 && elem_type != 5 && elem_type != 6 && elem_type != 11 )
+                throw std::logic_error(
+                    "msh41_element_node_data_scalar_output: reference vertices for element type "
+                    + std::to_string( ( int )elem_type ) + " are not defined"
+                );
+
+            Ord nodes_n = get_elem_nodes_num( i_glob );
+            stream << elem_id_to_elem_tag( i_glob ) << " " << nodes_n;
+            for ( Ord j = 0; j < nodes_n; ++j )
+            {
+                T val( 0 );
+                for ( Ord mon_i = 0; mon_i < polylen; ++mon_i )
+                {
+                    T mon( 1 );
+                    for ( Ord d = 0; d < dim; ++d )
+                    {
+                        Ord exp = exponents[ mon_i * dim + d ];
+                        if ( exp != 0 )
+                            mon *= std::pow( ( double )mesh_elem_reference_.get_vert( ( int )elem_type, ( int )j, ( int )d ), ( double )exp );
+                    }
+                    val += basis_array( i_loc, mon_i ) * mon;
+                }
+                stream << " " << val;
+            }
+            stream << std::endl;
+        }
+
+        stream << "$EndElementNodeData" << std::endl;
     }
 
 private:
