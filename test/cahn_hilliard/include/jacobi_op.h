@@ -37,6 +37,8 @@ public:
     using ordinal_type       = typename VectorSpace::ordinal_type;
     using dist_type          = Distributor;
     using dist_ptr           = std::shared_ptr<const dist_type>;
+    using part_type          = typename dist_type::rect_partitioner_t;
+    using bool_vec_t         = typename dist_type::bool_vec_t;
 
     using Ord = ordinal_type;
 
@@ -59,29 +61,37 @@ public: // Especially for SYCL
         Mobility>;
 
 public:
-    jacobi_op( vector_space_ptr vspace, grid_step_type step, boundary_cond_type b_cond, dist_ptr dist, time_derivative_ptr time_derivative )
+    jacobi_op( vector_space_ptr vspace, grid_step_type step, boundary_cond_type b_cond, dist_ptr dist,
+               part_type part, bool_vec_t periodic_flags, dist_ptr mg_dist, time_derivative_ptr time_derivative )
         : vspace_( std::move( vspace ) ), range_( vspace_->get_size() ), step_( step ), b_cond_( b_cond ),
-          lin_vector_wrap_( *vspace_ ), phobic_en_(), dist_( std::move(dist) ), time_derivative_( std::move( time_derivative ) )
+          lin_vector_wrap_( *vspace_ ), phobic_en_(), dist_( std::move(dist) ), time_derivative_( std::move( time_derivative ) ),
+          part_( std::move( part ) ), periodic_flags_( periodic_flags ), mg_dist_( std::move( mg_dist ) )
     {
         vspace_->assign_scalar( 0.0, *lin_vector_wrap_ );
     }
 
-    jacobi_op( idx_nd_type range, grid_step_type step, boundary_cond_type b_cond, dist_ptr dist )
+    jacobi_op( idx_nd_type range, grid_step_type step, boundary_cond_type b_cond, dist_ptr dist,
+               part_type part, bool_vec_t periodic_flags, dist_ptr mg_dist )
         : jacobi_op(
-              std::make_shared<vector_space_type>( range ), step, b_cond, dist, std::make_shared<TimeDerivative>( range )
+              std::make_shared<vector_space_type>( range ), step, b_cond, dist, std::move( part ), periodic_flags,
+              std::move( mg_dist ), std::make_shared<TimeDerivative>( range )
           )
     {
     }
 
-    jacobi_op( idx_nd_type range, grid_step_type step, boundary_cond_type b_cond, dist_ptr dist, time_derivative_ptr time_derivative )
+    jacobi_op( idx_nd_type range, grid_step_type step, boundary_cond_type b_cond, dist_ptr dist,
+               part_type part, bool_vec_t periodic_flags, dist_ptr mg_dist, time_derivative_ptr time_derivative )
         : jacobi_op(
-              std::make_shared<vector_space_type>( range ), step, b_cond, std::move( dist ), std::move( time_derivative )
+              std::make_shared<vector_space_type>( range ), step, b_cond, std::move( dist ), std::move( part ),
+              periodic_flags, std::move( mg_dist ), std::move( time_derivative )
           )
     {
     }
 
-    jacobi_op( vector_space_ptr vspace, grid_step_type step, boundary_cond_type b_cond, dist_ptr dist )
-        : jacobi_op( vspace, step, b_cond, std::move( dist ), std::make_shared<TimeDerivative>( vspace ) )
+    jacobi_op( vector_space_ptr vspace, grid_step_type step, boundary_cond_type b_cond, dist_ptr dist,
+               part_type part, bool_vec_t periodic_flags, dist_ptr mg_dist )
+        : jacobi_op( vspace, step, b_cond, std::move( dist ), std::move( part ), periodic_flags, std::move( mg_dist ),
+                     std::make_shared<TimeDerivative>( vspace ) )
     {
     }
 
@@ -128,6 +138,21 @@ public:
     const dist_ptr &get_distributor() const noexcept
     {
         return dist_;
+    }
+
+    const part_type &get_partitioner() const noexcept
+    {
+        return part_;
+    }
+
+    const bool_vec_t &get_periodic_flags() const noexcept
+    {
+        return periodic_flags_;
+    }
+
+    const dist_ptr &get_mg_distributor() const noexcept
+    {
+        return mg_dist_;
     }
 
     const vector_space_ptr &get_dom_space() const noexcept
@@ -199,6 +224,9 @@ private:
     scalar_type gamma_ = scalar_type( 1 );
 
     dist_ptr dist_;
+    part_type part_;
+    bool_vec_t periodic_flags_;
+    dist_ptr mg_dist_;
 };
 
 } // namespace tests

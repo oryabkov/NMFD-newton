@@ -236,7 +236,7 @@ int main( int argc, char *argv[] )
         exact_view.release();
     }
 
-    auto l_op = std::make_shared<lin_op_t>( vspace, step, cond, op_dist );
+    auto l_op = std::make_shared<lin_op_t>( vspace, step, cond, op_dist, part, periodic_flags, dist );
 
     free_energy_t free_energy_calc( vspace, step, cond, op_dist, phobic_energy_t{}, l_op->get_gamma() );
 
@@ -255,13 +255,6 @@ int main( int argc, char *argv[] )
         mg_params.direct_coarse   = false;
         mg_params.num_sweeps_pre  = mg_sweeps_pre;
         mg_params.num_sweeps_post = mg_sweeps_post;
-
-        // Coarse levels reuse this decomposition with every block halved
-        mg_utils.coarsening.part              = part;
-        mg_utils.coarsening.periodic_flags    = periodic_flags;
-        mg_utils.coarsening.stencil           = stencil;
-        mg_utils.coarsening.max_stencil_order = max_stencil_order;
-        mg_utils.coarsening.mg_dist           = dist;
 
         precond = std::make_shared<mg_t>( mg_utils, mg_params );
     }

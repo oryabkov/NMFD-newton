@@ -273,13 +273,15 @@ int main( int argc, char *argv[] )
     time_derivative->set_dt_inf( dt_inf );
 
     // Time-dependent operators (used for solving the time-dependent equation)
-    auto cahn_hilliard_jacobi_op = std::make_shared<jacobi_op_t>( vspace, step, cond, op_dist, time_derivative );
+    auto cahn_hilliard_jacobi_op =
+        std::make_shared<jacobi_op_t>( vspace, step, cond, op_dist, part, periodic_flags, dist, time_derivative );
     auto cahn_hilliard_op        = std::make_shared<cahn_hilliard_op_t>(
         vspace, step, cond, op_dist, rhs, cahn_hilliard_jacobi_op, time_derivative );
 
     // Stationary operators (used for checking time convergence to stationary solution)
     auto time_derivative_stationary         = std::make_shared<time_derivative_t>( vspace );
-    auto cahn_hilliard_jacobi_op_stationary = std::make_shared<jacobi_op_t>( vspace, step, cond, op_dist );
+    auto cahn_hilliard_jacobi_op_stationary =
+        std::make_shared<jacobi_op_t>( vspace, step, cond, op_dist, part, periodic_flags, dist );
     auto cahn_hilliard_op_stationary        = std::make_shared<cahn_hilliard_op_t>(
         vspace, step, cond, op_dist, rhs, cahn_hilliard_jacobi_op_stationary, time_derivative_stationary );
 
@@ -299,13 +301,6 @@ int main( int argc, char *argv[] )
         mg_params.direct_coarse   = false;
         mg_params.num_sweeps_pre  = mg_sweeps_pre;
         mg_params.num_sweeps_post = mg_sweeps_post;
-
-        // Coarse levels reuse this decomposition with every block halved
-        mg_utils.coarsening.part              = part;
-        mg_utils.coarsening.periodic_flags    = periodic_flags;
-        mg_utils.coarsening.stencil           = stencil;
-        mg_utils.coarsening.max_stencil_order = max_stencil_order;
-        mg_utils.coarsening.mg_dist           = dist;
 
         precond = std::make_shared<mg_t>( mg_utils, mg_params );
     }

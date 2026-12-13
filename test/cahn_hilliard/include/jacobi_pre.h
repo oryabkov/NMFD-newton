@@ -77,6 +77,11 @@ public:
     using params_hierarchy = params;
     struct utils
     {
+        utils() = default;
+        template<class BackendT, class VecSpacePtr>
+        utils( BackendT &, VecSpacePtr )
+        {
+        }
     };
     using utils_hierarchy = utils;
 

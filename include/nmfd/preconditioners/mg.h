@@ -26,6 +26,7 @@
 #include <nmfd/detail/vector_wrap.h>
 #include <scfd/utils/profiling.h>
 //#include <glued_matrix_operator.h>
+#include <nmfd/detail/algo_hierarchy_macro.h>
 #include "preconditioner_interface.h"
 
 namespace nmfd
@@ -94,66 +95,18 @@ public:
         }
         #endif
     };
-    using smoother_params_hierarchy_type = typename nmfd::detail::algo_params_hierarchy<smoother_type>::type;
-    using coarse_solver_params_hierarchy_type = typename nmfd::detail::algo_params_hierarchy<coarse_solver_type>::type;
-    using coarsening_params_hierarchy_type = typename nmfd::detail::algo_params_hierarchy<coarsening_type>::type;
-    struct params_hierarchy : public params
-    {
-        smoother_params_hierarchy_type smoother;
-        coarse_solver_params_hierarchy_type coarse_solver;
-        coarsening_params_hierarchy_type coarsening;
-
-        //TODO add prefix for other subalgorithms
-        params_hierarchy(const std::string &log_prefix = "", const std::string &log_name = "mg::") :
-            params(log_prefix, log_name),
-            smoother(this->log_msg_prefix)
-        {
-        }
-        params_hierarchy(
-            const params &prm_,
-            const smoother_params_hierarchy_type &smoother_,
-            const coarse_solver_params_hierarchy_type &coarse_solver_,
-            const coarsening_params_hierarchy_type &coarsening_
-        ) : params(prm_), smoother(smoother_), coarse_solver(coarse_solver_), coarsening(coarsening_)
-        {
-        }
-        #ifdef NMFD_ENABLE_NLOHMANN
-        void from_json(const nlohmann::json& j)
-        {
-            params::from_json(j);
-            smoother.from_json(j.at("smoother"));
-            coarse_solver.from_json(j.at("coarse_solver"));
-            coarsening.from_json(j.at("coarsening"));
-        }
-        nlohmann::json to_json() const
-        {
-            nlohmann::json  j = params::to_json(),
-                            j_smoother = smoother.to_json(),
-                            j_coarse_solver = coarse_solver.to_json(),
-                            j_coarsening = coarsening.to_json();
-            j["smoother"] = j_smoother;
-            j["coarse_solver"] = j_coarse_solver;
-            j["coarsening"] = j_coarsening;
-            return j;
-        }
-        #endif
-    };
-    using smoother_utils_hierarchy_type = typename nmfd::detail::algo_utils_hierarchy<smoother_type>::type;
-    using coarse_solver_utils_hierarchy_type = typename nmfd::detail::algo_utils_hierarchy<coarse_solver_type>::type;
-    using coarsening_utils_hierarchy_type = typename nmfd::detail::algo_utils_hierarchy<coarsening_type>::type;
     struct utils
     {
         Log *log;
         utils(Log *log_ = nullptr) : log(log_)
         {
         }
+        template<class Backend>
+        utils( Backend &backend, std::shared_ptr<vector_space_type> ) : log( &backend.log() )
+        {
+        }
     };
-    struct utils_hierarchy : public utils
-    {
-        smoother_utils_hierarchy_type smoother;
-        coarse_solver_utils_hierarchy_type coarse_solver;
-        coarsening_utils_hierarchy_type coarsening;
-    };
+    NMFD_ALGO_HIERARCHY_TYPES_DEFINE( mg, Smoother, smoother, CoarseSolver, coarse_solver, Coarsening, coarsening )
 
     mg(const utils_hierarchy &u, const params_hierarchy &p) :
         logged_obj_t(u.log, p), utils_(u), prm_(p)
