@@ -1,3 +1,12 @@
+// TODO: universal Cahn-Hilliard driver.
+//
+// Seeded with the former test_cahn_hilliard_nonlinear.cpp content
+// (droplet / nonlinear contact-angle case — the most feature-complete
+// driver). To be reworked into a single driver that builds the whole
+// simulated system (domain, BCs, initial condition, physics, time
+// integration, Newton + linear solver + preconditioner) from a JSON
+// config via the HierarchicAlgorithm params_hierarchy machinery.
+
 #include "common.h"
 #include "include/solve_report.h"
 

@@ -18,9 +18,12 @@
 **/#*#
 .serena/
 .claude/
+AGENTS.md
 mutagen.yml*
 **/solution
 test/cahn_hilliard/scaling_runs
 test/cahn_hilliard/distributor_runs
 test/cahn_hilliard/comm_perf_runs
 test/cahn_hilliard/verify_builds
+test/cahn_hilliard/docs
+test/cahn_hilliard/droplet
