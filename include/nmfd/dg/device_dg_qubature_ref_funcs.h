@@ -245,36 +245,54 @@ struct device_dg_qubature_ref_funcs
 
             dg_ref().et_qubature_pnts_n( i ) = elem_q_loc.get_pnts_n( vol_qub_order );
 
+            /// NOTE extend when new high-order types get shape funcs
             if ( elem_type == 11 )
             {
                 /// Straight second order tets: P2 shape funcs reproduce the corner based affine map
                 /// exactly, but go through the generic shape function path (per qubature point Jacobian)
                 /// to be ready for curved geometry (then linearity_flags must be switched off here too).
                 /// elems_vertexes upload already stores the full gmsh ordered node list (corners first)
-                typename elem_reference_t::vec nodes[10];
-                for ( int node_i = 0; node_i < 10; ++node_i )
-                {
-                    vec_t node = mesh().elems_vertexes.get_vec( i, node_i );
-                    for ( int j = 0; j < dim; ++j )
-                        nodes[node_i][j] = node[j];
-                    for ( int j = dim; j < 3; ++j )
-                        nodes[node_i][j] = T( 0.f );
-                }
+                typename elem_reference_t::vec nodes[elem_reference_t::max_verts_n];
+                for ( int node_i = 0; node_i < elem_ref().get_verts_n( elem_type ); ++node_i )
+                    nodes[node_i] = mesh().elems_vertexes.get_vec( i, node_i );
 
-                /// Calc volumentric et_qubature_weights
                 for ( int pnt_i = 0; pnt_i < elem_q_loc.get_pnts_n( vol_qub_order ); ++pnt_i )
                 {
                     const auto &ref_pnt = elem_q_loc.get_pnt( vol_qub_order, pnt_i );
 
-                    /// NOTE signed determinant (no fabs) - sign parity with affine path
-                    T det_J_pnt                                     = elem_ref().ref_to_phys_jacob_det( elem_type, nodes, ref_pnt );
-                    dg_ref().et_qubature_weights( i, pnt_i )         = elem_q_loc.get_weight( vol_qub_order, pnt_i ) * det_J_pnt;
-
-                    typename elem_reference_t::vec g_pnt;
-                    elem_ref().ref_to_phys( elem_type, nodes, ref_pnt, g_pnt );
-                    for ( int ii1 = 0; ii1 < dim; ++ii1 )
+                    /// Jacobian columns via elem_tangent: identical accumulation order to the
+                    /// is_3d branch of ref_to_phys_jacob_det -> det() bit-identical -> weights
+                    /// bit-identical to the previous ref_to_phys_jacob_det-based formula
+                    mat_t J_pnt;
+                    for ( int j = 0; j < dim; ++j )
                     {
-                        dg_ref().et_qubature_pnts( i, pnt_i, ii1 ) = g_pnt[ii1];
+                        vec_t col = elem_ref().elem_tangent( elem_type, nodes, ref_pnt, j );
+                        for ( int ii1 = 0; ii1 < dim; ++ii1 )
+                            J_pnt( ii1, j ) = col[ii1];
+                    }
+
+                    /// NOTE signed determinant (no fabs) - sign parity with affine path
+                    dg_ref().et_qubature_weights( i, pnt_i ) = elem_q_loc.get_weight( vol_qub_order, pnt_i ) * det( J_pnt );
+
+                    vec_t g_pnt;
+                    elem_ref().ref_to_phys( elem_type, nodes, ref_pnt, g_pnt );
+                    dg_ref().et_qubature_pnts.set_vec( g_pnt, i, pnt_i );
+
+                    /// reuse the J_inv slot: type-11 per point inverse; the affine branch is a
+                    /// separate execution path, so no interference - and the derivative expression
+                    /// below stays textually uniform for all cases (no extra live matrix register)
+                    J_inv = inv( J_pnt );
+
+                    for ( int basis_i = 0; basis_i < dg_ref().max_basis_size; ++basis_i )
+                        dg_ref().et_basis_values( i, basis_i, pnt_i ) = basis_elem_reference.funcs[basis_i].eval( ref_pnt.d );
+
+                    for ( int basis_i = 0; basis_i < dg_ref().max_basis_size; ++basis_i )
+                    {
+                        vec_t der;
+                        for ( int j = 0; j < Dim; ++j )
+                            der[j] = basis_elem_reference.funcs_ders[basis_i][j].eval( ref_pnt.d );
+                        der = J_inv.transposed() * der;
+                        dg_ref().et_basis_derivatives.set_vec( der, i, basis_i, pnt_i );
                     }
                 }
             }
@@ -308,30 +326,30 @@ struct device_dg_qubature_ref_funcs
                         dg_ref().et_qubature_pnts( i, pnt_i, ii1 ) = g_pnt[ii1];
                     }
                 }
-            }
 
-            /// Calc et_basis_values in volumentric qubature points
-            for ( int basis_i = 0; basis_i < dg_ref().max_basis_size; ++basis_i )
-            {
-                for ( int pnt_i = 0; pnt_i < elem_q_loc.get_pnts_n( vol_qub_order ); ++pnt_i )
+                /// Calc et_basis_values in volumentric qubature points
+                for ( int basis_i = 0; basis_i < dg_ref().max_basis_size; ++basis_i )
                 {
-                    vec_t pnt                                     = elem_q_loc.get_pnt( vol_qub_order, pnt_i );
-                    dg_ref().et_basis_values( i, basis_i, pnt_i ) = basis_elem_reference.funcs[basis_i].eval( pnt.d );
+                    for ( int pnt_i = 0; pnt_i < elem_q_loc.get_pnts_n( vol_qub_order ); ++pnt_i )
+                    {
+                        vec_t pnt                                     = elem_q_loc.get_pnt( vol_qub_order, pnt_i );
+                        dg_ref().et_basis_values( i, basis_i, pnt_i ) = basis_elem_reference.funcs[basis_i].eval( pnt.d );
+                    }
                 }
-            }
 
-            /// Calc et_basis_derivatives in volumentric qubature points
-            for ( int basis_i = 0; basis_i < dg_ref().max_basis_size; ++basis_i )
-            {
-                for ( int pnt_i = 0; pnt_i < elem_q_loc.get_pnts_n( vol_qub_order ); ++pnt_i )
+                /// Calc et_basis_derivatives in volumentric qubature points
+                for ( int basis_i = 0; basis_i < dg_ref().max_basis_size; ++basis_i )
                 {
-                    vec_t pnt = elem_q_loc.get_pnt( vol_qub_order, pnt_i );
-                    vec_t der;
-                    for ( int j = 0; j < Dim; ++j )
-                        der[j] = basis_elem_reference.funcs_ders[basis_i][j].eval( pnt.d );
-                    der = J_inv.transposed() * der;
-                    for ( int j = 0; j < Dim; ++j )
-                        dg_ref().et_basis_derivatives( i, basis_i, pnt_i, j ) = der[j];
+                    for ( int pnt_i = 0; pnt_i < elem_q_loc.get_pnts_n( vol_qub_order ); ++pnt_i )
+                    {
+                        vec_t pnt = elem_q_loc.get_pnt( vol_qub_order, pnt_i );
+                        vec_t der;
+                        for ( int j = 0; j < Dim; ++j )
+                            der[j] = basis_elem_reference.funcs_ders[basis_i][j].eval( pnt.d );
+                        der = J_inv.transposed() * der;
+                        for ( int j = 0; j < Dim; ++j )
+                            dg_ref().et_basis_derivatives( i, basis_i, pnt_i, j ) = der[j];
+                    }
                 }
             }
         }
