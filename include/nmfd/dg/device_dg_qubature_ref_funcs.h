@@ -469,31 +469,56 @@ struct device_dg_qubature_ref_funcs
 
             dg_ref().et_face_qubature_pnts_n( i ) = face_q_loc.get_pnts_n( faces_qub_order );
 
-            for ( int pnt_i = 0; pnt_i < face_q_loc.get_pnts_n( faces_qub_order ); ++pnt_i )
+            /// NOTE extend when new high-order face types get shape funcs
+            if ( face_type == 9 )
             {
-                dg_ref().et_face_qubature_weights( i, pnt_i ) = face_q_loc.get_weight( faces_qub_order, pnt_i ) * mul;
+                typename elem_reference_t::vec face_vertexes[elem_reference_t::face_max_verts_n];
+                for ( int node_i = 0; node_i < elem_ref().get_verts_n( face_type ); ++node_i )
+                    face_vertexes[node_i] = mesh().faces_vertexes.get_vec( i, node_i );
 
-                scfd::static_vec::vec<T, dim - 1> ref_pnt;
-#pragma unroll
-                for ( int ii1 = 0; ii1 < dim - 1; ++ii1 )
-                    ref_pnt[ii1] = face_q_loc.get_pnt( faces_qub_order, pnt_i, ii1 );
-
-                scfd::static_vec::vec<T, dim> g_pnt;
-#pragma unroll
-                for ( int ii1 = 0; ii1 < dim; ++ii1 )
+                for ( int pnt_i = 0; pnt_i < face_q_loc.get_pnts_n( faces_qub_order ); ++pnt_i )
                 {
-                    g_pnt[ii1] = c0[ii1];
-#pragma unroll
-                    for ( int ii2 = 0; ii2 < dim - 1; ++ii2 )
-                    {
-                        g_pnt[ii1] += J( ii1, ii2 ) * ref_pnt[ii2];
-                    }
+                    const auto &ref_pnt = face_q_loc.get_pnt( faces_qub_order, pnt_i );
+
+                    /// Surface metric via the is_2d branch (sqrt(EG-F^2), unsigned - parity with
+                    /// the affine |r_u x r_v|); for planar faces equals mul up to ulp
+                    T metric = elem_ref().ref_to_phys_jacob_det( face_type, face_vertexes, ref_pnt );
+                    dg_ref().et_face_qubature_weights( i, pnt_i ) =
+                        face_q_loc.get_weight( faces_qub_order, pnt_i ) * metric;
+
+                    vec_t g_pnt;
+                    elem_ref().ref_to_phys( face_type, face_vertexes, ref_pnt, g_pnt );
+                    dg_ref().et_face_qubature_pnts.set_vec( g_pnt, i, pnt_i );
                 }
+            }
+            else
+            {
+                for ( int pnt_i = 0; pnt_i < face_q_loc.get_pnts_n( faces_qub_order ); ++pnt_i )
+                {
+                    dg_ref().et_face_qubature_weights( i, pnt_i ) = face_q_loc.get_weight( faces_qub_order, pnt_i ) * mul;
+
+                    scfd::static_vec::vec<T, dim - 1> ref_pnt;
+#pragma unroll
+                    for ( int ii1 = 0; ii1 < dim - 1; ++ii1 )
+                        ref_pnt[ii1] = face_q_loc.get_pnt( faces_qub_order, pnt_i, ii1 );
+
+                    scfd::static_vec::vec<T, dim> g_pnt;
+#pragma unroll
+                    for ( int ii1 = 0; ii1 < dim; ++ii1 )
+                    {
+                        g_pnt[ii1] = c0[ii1];
+#pragma unroll
+                        for ( int ii2 = 0; ii2 < dim - 1; ++ii2 )
+                        {
+                            g_pnt[ii1] += J( ii1, ii2 ) * ref_pnt[ii2];
+                        }
+                    }
 
 #pragma unroll
-                for ( int ii1 = 0; ii1 < dim; ++ii1 )
-                {
-                    dg_ref().et_face_qubature_pnts( i, pnt_i, ii1 ) = g_pnt[ii1];
+                    for ( int ii1 = 0; ii1 < dim; ++ii1 )
+                    {
+                        dg_ref().et_face_qubature_pnts( i, pnt_i, ii1 ) = g_pnt[ii1];
+                    }
                 }
             }
         }
