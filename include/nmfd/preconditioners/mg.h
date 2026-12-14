@@ -85,15 +85,33 @@ public:
             set_direct_coarse_matrix_defect(false), regularize_after_direct_coarse(false)
         {
         }
-        #ifdef NMFD_ENABLE_NLOHMANN
+#ifdef NMFD_ENABLE_NLOHMANN
         void from_json(const nlohmann::json& j)
         {
+            max_levels      = j.value("max_levels", max_levels);
+            cycle_type      = j.value("cycle_type", cycle_type);
+            num_sweeps_pre  = j.value("num_sweeps_pre", num_sweeps_pre);
+            num_sweeps_post = j.value("num_sweeps_post", num_sweeps_post);
+            direct_coarse   = j.value("direct_coarse", direct_coarse);
+            set_direct_coarse_matrix_defect =
+                j.value("set_direct_coarse_matrix_defect", set_direct_coarse_matrix_defect);
+            regularize_after_direct_coarse =
+                j.value("regularize_after_direct_coarse", regularize_after_direct_coarse);
         }
         nlohmann::json to_json() const
         {
-            return nlohmann::json();
+            return nlohmann::json{
+                {"type", "mg"},
+                {"max_levels", max_levels},
+                {"cycle_type", cycle_type},
+                {"num_sweeps_pre", num_sweeps_pre},
+                {"num_sweeps_post", num_sweeps_post},
+                {"direct_coarse", direct_coarse},
+                {"set_direct_coarse_matrix_defect", set_direct_coarse_matrix_defect},
+                {"regularize_after_direct_coarse", regularize_after_direct_coarse}
+            };
         }
-        #endif
+#endif
     };
     struct utils
     {

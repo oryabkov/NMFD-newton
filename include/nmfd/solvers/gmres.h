@@ -92,7 +92,12 @@ public:
         {
             basis_size          = j.value( "basis_size", basis_size );
             batch_size          = j.value( "batch_size", batch_size );
-            preconditioner_side = j.value( "preconditioner_side", preconditioner_side );
+            const std::string preconditioner_side_str =
+                j.value( "preconditioner_side", std::string( 1, preconditioner_side ) );
+            if ( !preconditioner_side_str.empty() )
+            {
+                preconditioner_side = preconditioner_side_str.front();
+            }
             reorthogonalization = j.value( "reorthogonalization", reorthogonalization );
             do_restart_on_false_ritz_convergence =
                 j.value( "do_restart_on_false_ritz_convergence", do_restart_on_false_ritz_convergence );
@@ -104,7 +109,7 @@ public:
                 { "type", "gmres" },
                 { "basis_size", basis_size },
                 { "batch_size", batch_size },
-                { "preconditioner_side", preconditioner_side },
+                { "preconditioner_side", std::string( 1, preconditioner_side ) },
                 { "reorthogonalization", reorthogonalization },
                 { "do_restart_on_false_ritz_convergence", do_restart_on_false_ritz_convergence },
                 { "monitor", monitor.to_json() }

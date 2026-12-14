@@ -70,7 +70,15 @@ public:
         ) : logged_obj_t::params(0, log_pefix + log_name)
         {
         }
-        /// TODO add json
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json(const nlohmann::json &j)
+        {
+        }
+        nlohmann::json to_json() const
+        {
+            return nlohmann::json{{"type", "nonlinear_solver"}};
+        }
+#endif
     };
     struct utils
     {

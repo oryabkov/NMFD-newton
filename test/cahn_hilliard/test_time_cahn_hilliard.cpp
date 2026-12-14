@@ -1,5 +1,4 @@
 #include "common.h"
-#include "include/solve_report.h"
 
 // Problem
 using phobic_energy     = tests::double_well_potential<scalar>;

@@ -55,6 +55,17 @@ PROFILE_DEFINE =
 endif
 
 
+# ----- JSON (nlohmann) -----
+
+ifeq ($(ENABLE_NLOHMANN),True)
+NLOHMANN_DEFINE = -DNMFD_ENABLE_NLOHMANN
+NLOHMANN_INCLUDE = -I$(PROJECT_ROOT_PATH)/contrib/json
+else
+NLOHMANN_DEFINE =
+NLOHMANN_INCLUDE =
+endif
+
+
 # ----- Host -----
 
 HOSTCOMPILER = g++

@@ -1,0 +1,27 @@
+{
+  "solver": {
+    "iteration_operator": {
+      "lin_solver": {
+        "type": "gmres",
+        "basis_size": 25,
+        "batch_size": 1,
+        "preconditioner_side": "L",
+        "reorthogonalization": true,
+        "do_restart_on_false_ritz_convergence": true,
+        "monitor": { "rel_tol": 1e-10, "max_iters_num": 100 },
+        "preconditioner": {
+          "type": "mg",
+          "max_levels": 25,
+          "cycle_type": 1,
+          "num_sweeps_pre": 4,
+          "num_sweeps_post": 4,
+          "direct_coarse": false,
+          "smoother": { "alpha_min": 0.05, "alpha_max": 1.5 },
+          "coarse_solver": {},
+          "coarsening": {}
+        }
+      }
+    },
+    "convergence_strategy": { "abs_tol": 1e-10, "max_iters_num": 10, "relax_tolerance_factor": 1.0 }
+  }
+}

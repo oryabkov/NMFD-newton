@@ -5,9 +5,13 @@
 #include "iter_solver_base.h"
 
 #include <memory>
+#include <string>
+#ifdef NMFD_ENABLE_NLOHMANN
+#include <nlohmann/json.hpp>
+#endif
+#include <nmfd/detail/algo_hierarchy_creator.h>
 #include <scfd/utils/profiling.h>
 #include <scfd/utils/logged_obj_base.h>
-#include <string>
 
 namespace nmfd
 {
@@ -24,6 +28,7 @@ class jacobi : public iter_solver_base<VectorOp, Monitor, Log, LaplaceOp, Precon
 public:
     using scalar_type = typename VectorOp::scalar_type;
     using vector_type = typename VectorOp::vector_type;
+    using vector_space_type = VectorOp;
 
     using vector_operation_type = VectorOp;
     using laplace_operator_type = LaplaceOp;
@@ -44,7 +49,35 @@ public:
             : logged_obj_params_t(0, log_prefix + log_name),
               monitor(typename Monitor::params(this->log_msg_prefix)) // TODO
         {}
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json(const nlohmann::json& j)
+        {
+            monitor.from_json(j.at("monitor"));
+        }
+        nlohmann::json to_json() const
+        {
+            return nlohmann::json{
+                {"type", "jacobi"},
+                {"monitor", monitor.to_json()}
+            };
+        }
+#endif
     };
+    struct utils
+    {
+        std::shared_ptr<vector_operation_type> vec_ops;
+        Log *log;
+        utils() = default;
+        utils(std::shared_ptr<vector_operation_type> vec_ops_, Log *log_ = nullptr) :
+            vec_ops(std::move(vec_ops_)), log(log_)
+        {
+        }
+        template<class Backend>
+        utils(Backend &backend, std::shared_ptr<vector_space_type>) : utils(nullptr, &backend.log())
+        {
+        }
+    };
+    NMFD_ALGO_HIERARCHY_TYPES_DEFINE( jacobi, Precond, preconditioner )
 
 private:
     using vector_wrap_t = nmfd::detail::vector_wrap<VectorOp, true, true>;
@@ -80,6 +113,16 @@ public:
     {
         parent_t::set_operator(A);
     }
+
+    jacobi(
+        const utils_hierarchy& utils,
+        const params_hierarchy& prm = params_hierarchy()
+    )
+        : jacobi(
+              utils.vec_ops, utils.log, prm,
+              nmfd::detail::algo_hierarchy_creator<preconditioner_type>::get(utils.preconditioner, prm.preconditioner)
+          )
+    {}
 
     bool
     solve(const laplace_operator_type& A, const vector_type& rhs, vector_type& x) const override

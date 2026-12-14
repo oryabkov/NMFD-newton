@@ -1,5 +1,4 @@
 #include "common.h"
-#include "include/solve_report.h"
 
 using phobic_energy_t = tests::zero_potential<scalar>;
 using mobility_t      = tests::constant_mobility<scalar>;

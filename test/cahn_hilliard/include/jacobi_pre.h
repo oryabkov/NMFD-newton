@@ -11,6 +11,9 @@
 #include <scfd/static_mat/mat.h>
 #include <nmfd/detail/vector_wrap.h>
 #include <scfd/utils/profiling.h>
+#ifdef NMFD_ENABLE_NLOHMANN
+#include <nlohmann/json.hpp>
+#endif
 
 namespace tests
 {
@@ -73,6 +76,17 @@ public:
             alpha_min(0.05), alpha_max(1.5)
         {
         }
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json( const nlohmann::json &j )
+        {
+            alpha_min = j.value( "alpha_min", alpha_min );
+            alpha_max = j.value( "alpha_max", alpha_max );
+        }
+        nlohmann::json to_json() const
+        {
+            return nlohmann::json{ { "type", "jacobi_pre" }, { "alpha_min", alpha_min }, { "alpha_max", alpha_max } };
+        }
+#endif
     };
     using params_hierarchy = params;
     struct utils

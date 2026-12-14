@@ -11,6 +11,9 @@
 #include <scfd/communication/trivial_comm.h>
 #include <scfd/communication/rect_partitioner.h>
 #include <scfd/communication/rect_distributor.h>
+#ifdef NMFD_ENABLE_NLOHMANN
+#include <nlohmann/json.hpp>
+#endif
 
 namespace tests
 {
@@ -45,6 +48,15 @@ public:
         params( const std::string & = "", const std::string & = "" )
         {
         }
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json( const nlohmann::json &j )
+        {
+        }
+        nlohmann::json to_json() const
+        {
+            return nlohmann::json();
+        }
+#endif
     };
     using params_hierarchy = params;
     struct utils

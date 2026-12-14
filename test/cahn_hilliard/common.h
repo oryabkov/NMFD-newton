@@ -2,12 +2,17 @@
 #define __CAHN_HILLIARD_COMMON_H__
 
 #include <cstdio>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
 
 #include <CLI/CLI.hpp>
+
+#ifdef NMFD_ENABLE_NLOHMANN
+#include <nlohmann/json.hpp>
+#endif
 
 #include <scfd/backend/backend.h>
 
@@ -37,12 +42,14 @@ SCFD_GLOBAL_PROFILING(scfd::utils::mpi_timer_event)
 SCFD_GLOBAL_PROFILING(scfd::utils::system_timer_event)
 #endif
 
+#include <nmfd/backend/single_node_cpu.h>
 #include <nmfd/operations/rect_vector_space.h>
 #include <nmfd/preconditioners/dummy.h>
 #include <nmfd/preconditioners/mg.h>
 #include <nmfd/solvers/default_monitor.h>
 #include <nmfd/solvers/gmres.h>
 #include <nmfd/solvers/iter_solver_base.h>
+#include <nmfd/solvers/iter_solver_runtime.h>
 #include <nmfd/solvers/jacobi.h>
 #include <nmfd/solvers/monitor_krylov.h>
 #include <nmfd/solvers/newton_iteration.h>
@@ -62,10 +69,12 @@ SCFD_GLOBAL_PROFILING(scfd::utils::system_timer_event)
 #include "include/kernels/mobility.h"
 #include "include/kernels/phobic_energy.h"
 #include "include/perlin_noise.h"
+#include "include/preconditioner_runtime.h"
 #include "include/prolongator.h"
 #include "include/restrictor.h"
 #include "include/scheduler.h"
 #include "include/solution_io.h"
+#include "include/solve_report.h"
 #include "include/time_derivative.h"
 
 using backend = scfd::backend::current;
@@ -87,6 +96,8 @@ using grid_step_type = scfd::static_vec::vec<scalar, dim>;
 using idx_nd_type    = scfd::static_vec::vec<int, dim>;
 
 using log_t = current_log;
+
+using utils_backend_t = nmfd::backend::single_node_cpu<log_t>;
 
 using ord_t           = int;
 using big_ord_t       = long int;

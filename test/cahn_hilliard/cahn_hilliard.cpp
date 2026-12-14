@@ -7,8 +7,11 @@
 // integration, Newton + linear solver + preconditioner) from a JSON
 // config via the HierarchicAlgorithm params_hierarchy machinery.
 
+#ifndef NMFD_ENABLE_NLOHMANN
+#error "cahn_hilliard driver requires NMFD_ENABLE_NLOHMANN: set ENABLE_NLOHMANN = True in config.inc"
+#endif
+
 #include "common.h"
-#include "include/solve_report.h"
 
 // Problem
 // using phobic_energy     = tests::logarithmic_potential<scalar>;
@@ -28,32 +31,27 @@ using ident_op_t    = nmfd::preconditioners::dummy<vec_ops_t, jacobi_op_t>;
 using smoother_t    = tests::jacobi_pre<vec_ops_t, log_t, phobic_energy, time_derivative_t, mobility_t, dist_t>;
 using coarsening_t  = tests::coarsening<jacobi_op_t, log_t>;
 
-using precond_interface = nmfd::preconditioners::preconditioner_interface<vec_ops_t, jacobi_op_t>;
-
 using mg_t =
     nmfd::preconditioners::mg<jacobi_op_t, restrictor_t, prolongator_t, smoother_t, ident_op_t, coarsening_t, log_t>;
-using mg_params_t = mg_t::params_hierarchy;
-using mg_utils_t  = mg_t::utils_hierarchy;
 
-using jacobi_solver = nmfd::solvers::jacobi<vec_ops_t, jacobi_op_t, precond_interface, krylov_monitor_t, log_t>;
-using gmres_solver  = nmfd::solvers::gmres<vec_ops_t, krylov_monitor_t, log_t, jacobi_op_t, precond_interface>;
-using linsolver_base_t = nmfd::solvers::iter_solver_base<vec_ops_t, krylov_monitor_t, log_t, jacobi_op_t, precond_interface>;
+using precond_interface = nmfd::preconditioners::preconditioner_interface<vec_ops_t, jacobi_op_t>;
+using linsolver_base_t =
+    nmfd::solvers::iter_solver_base<vec_ops_t, krylov_monitor_t, log_t, jacobi_op_t, precond_interface>;
+
+using precond_runtime_t = tests::preconditioner_runtime<mg_t, smoother_t>;
+using gmres_solver      = nmfd::solvers::gmres<vec_ops_t, krylov_monitor_t, log_t, jacobi_op_t, precond_runtime_t>;
+using jacobi_solver     = nmfd::solvers::jacobi<vec_ops_t, jacobi_op_t, precond_runtime_t, krylov_monitor_t, log_t>;
+using linsolver_runtime_t = nmfd::solvers::iter_solver_runtime<
+    vec_ops_t, krylov_monitor_t, log_t, jacobi_op_t, precond_runtime_t, gmres_solver, jacobi_solver>;
 
 // Newton
 using cahn_hilliard_op_t = tests::cahn_hilliard_op<vec_ops_t, jacobi_op_t, log_t, phobic_energy, time_derivative_t, mobility_t, dist_t>;
-using newton_iteration_t = nmfd::solvers::newton_iteration<vec_ops_t, cahn_hilliard_op_t, linsolver_base_t>;
+using newton_iteration_t = nmfd::solvers::newton_iteration<vec_ops_t, cahn_hilliard_op_t, linsolver_runtime_t>;
 using newton_solver_t = nmfd::solvers::nonlinear_solver<vec_ops_t, log_t, cahn_hilliard_op_t, newton_iteration_t>;
 
 /**************************************/
 // Default solver parameters
 /**************************************/
-constexpr int    DEFAULT_MAX_ITERATIONS = 100;
-constexpr int    DEFAULT_GMRES_BASIS    = 25;
-constexpr int    DEFAULT_MG_SWEEPS_PRE  = 4;
-constexpr int    DEFAULT_MG_SWEEPS_POST = 4;
-constexpr scalar DEFAULT_NEWTON_TOL     = std::is_same<float, scalar>::value ? 5e-6f : 1e-10;
-constexpr int    DEFAULT_NEWTON_MAX_ITERATIONS = 10;
-constexpr scalar DEFAULT_TOLERANCE      = std::is_same<float, scalar>::value ? 5e-6f : 1e-10;
 constexpr scalar DEFAULT_D              = 1.0;
 constexpr scalar DEFAULT_GAMMA          = 1e-4;
 constexpr scalar DEFAULT_COS_THETA      = 0.5;
@@ -83,14 +81,8 @@ int main( int argc, char *argv[] )
     bool        save_coords = false;
     bool        verbose     = false;
 
-    // Solver parameters (initialized to defaults)
-    int    max_iterations = DEFAULT_MAX_ITERATIONS;
-    int    gmres_basis    = DEFAULT_GMRES_BASIS;
-    int    mg_sweeps_pre  = DEFAULT_MG_SWEEPS_PRE;
-    int    mg_sweeps_post = DEFAULT_MG_SWEEPS_POST;
-    scalar newton_tol     = DEFAULT_NEWTON_TOL;
-    int    newton_max_iterations = DEFAULT_NEWTON_MAX_ITERATIONS;
-    scalar tolerance      = DEFAULT_TOLERANCE;
+    std::string config_path;
+
     scalar D              = DEFAULT_D;
     scalar gamma          = DEFAULT_GAMMA;
     scalar cos_theta      = DEFAULT_COS_THETA;
@@ -104,6 +96,10 @@ int main( int argc, char *argv[] )
     app.add_option( "preconditioner", preconditioner_type, "Preconditioner type (diagonal/Jacobi or multigrid)" )
         ->required()
         ->check( CLI::IsMember( std::vector<std::string>{ "diag", "mg" } ) );
+    app.add_option( "--config", config_path, "JSON solver config, e.g. configs/gmres_mg.json" )
+        ->required()
+        ->check( CLI::ExistingFile )
+        ->capture_default_str();
     // Multigrid halves the grid down to two cells, so every extent must stay even all the way down.
     app.add_option( "grid_size", grid_size, "Number of grid points per dimension (e.g., 32)" )
         ->required()
@@ -118,14 +114,6 @@ int main( int argc, char *argv[] )
 
     app.add_flag( "--save-coords", save_coords, "Save numerical solutions to binary files" );
     app.add_flag( "--verbose", verbose, "Print per-iteration residuals and the profiler breakdown to the log" );
-    app.add_option( "--max-iterations", max_iterations, "Maximum solver iterations" )->capture_default_str();
-    app.add_option( "--gmres-basis", gmres_basis, "GMRES basis size" )->capture_default_str();
-    app.add_option( "--mg-sweeps-pre", mg_sweeps_pre, "Multigrid pre-sweeps" )->capture_default_str();
-    app.add_option( "--mg-sweeps-post", mg_sweeps_post, "Multigrid post-sweeps" )->capture_default_str();
-    app.add_option( "--tolerance", tolerance, "Linear solver tolerance" )->capture_default_str();
-    app.add_option( "--newton-tol", newton_tol, "Newton solver tolerance" )->capture_default_str();
-    app.add_option( "--newton-max-iterations", newton_max_iterations, "Maximum Newton iterations per attempt" )
-        ->capture_default_str();
     app.add_option( "--D", D, "Diffusion coefficient" )->capture_default_str();
     app.add_option( "--gamma", gamma, "Squared length of transition regions" )->capture_default_str();
     app.add_option( "--cos-theta", cos_theta, "Cos(equilibrium contact angle) for boundary condition" )->capture_default_str();
@@ -146,9 +134,49 @@ int main( int argc, char *argv[] )
     // Solver configuration
     const std::string scalar_label = std::is_same<float, scalar>::value ? "float" : "double";
 
-    log_t log;
+    utils_backend_t backend;
+    log_t          &log = backend.log();
     // Set log verbosity: 0 suppresses INFO messages, 1 allows them
     log.set_verbosity( verbose ? 1 : 0 );
+
+    newton_solver_t::params_hierarchy newton_params;
+    {
+        std::ifstream cfg_file( config_path );
+        if ( !cfg_file )
+        {
+            log.error_f( "cannot open config file '%s'", config_path.c_str() );
+            return 1;
+        }
+        try
+        {
+            const nlohmann::json cfg = nlohmann::json::parse( cfg_file );
+            newton_params.from_json( cfg.at( "solver" ) );
+        }
+        catch ( const std::exception &e )
+        {
+            log.error_f( "failed to read the solver config '%s': %s", config_path.c_str(), e.what() );
+            return 1;
+        }
+    }
+
+    // The positional arguments override the JSON "type" fields: one config covers all four
+    // chains; the selected child inherits the shared monitor and preconditioner subtrees.
+    auto &lin_solver_params = newton_params.iteration_operator.lin_solver;
+    if ( solver_type == "gmres" && lin_solver_params.type == "jacobi" )
+    {
+        lin_solver_params.gmres.monitor        = lin_solver_params.jacobi.monitor;
+        lin_solver_params.gmres.preconditioner = lin_solver_params.jacobi.preconditioner;
+    }
+    else if ( solver_type == "jacobi" && lin_solver_params.type == "gmres" )
+    {
+        lin_solver_params.jacobi.monitor        = lin_solver_params.gmres.monitor;
+        lin_solver_params.jacobi.preconditioner = lin_solver_params.gmres.preconditioner;
+    }
+    lin_solver_params.type = solver_type;
+    if ( solver_type == "gmres" )
+        lin_solver_params.gmres.preconditioner.type = preconditioner_type;
+    else
+        lin_solver_params.jacobi.preconditioner.type = preconditioner_type;
 
     // Boundary conditions of the WHOLE computational domain:
     //   x,y periodic on both components; z is Neumann(+1) for psi both sides,
@@ -179,31 +207,12 @@ int main( int argc, char *argv[] )
     log.info_f( "  max_time_steps:%d", max_time_steps );
     log.info_f( "  time_tol:      %e", static_cast<double>( time_tol ) );
     log.info( "" );
-    log.info( "Newton Solver:" );
-    log.info_f( "  Tolerance:     %e", static_cast<double>( newton_tol ) );
+    log.info( "Solver chain (config defaults, overridden by the positional arguments):" );
+    log.info( "  Chain:         " + solver_type + " + " + preconditioner_type );
+    log.info( "  Config:        " + config_path );
+    log.info( newton_params.to_json().dump( 2 ) );
     log.info( "  Adaptive dt:   yes (rollback + retry, dt_inf*=2 on fail, dt_inf/=2 after streak)" );
     log.info_f( "  Retry cap:     %d attempts per step", DEFAULT_MAX_RETRIES + 1 );
-    log.info( "" );
-    log.info( "Linear Solver:" );
-    log.info_f( "  Type:          %s", solver_type.c_str() );
-    log.info_f( "  Tolerance:     %e", static_cast<double>( tolerance ) );
-    log.info_f( "  Max iters:     %d", max_iterations );
-    log.info_f( "  Newton max iters: %d", newton_max_iterations );
-    if ( solver_type == "gmres" )
-    {
-        log.info_f( "  Basis size:    %d", gmres_basis );
-        log.info( "  Precond side:  L" );
-        log.info( "  Reorthogon.:   true" );
-    }
-    log.info( "" );
-    log.info( "Preconditioner:" );
-    log.info_f( "  Type:          %s", preconditioner_type.c_str() );
-    if ( preconditioner_type == "mg" )
-    {
-        log.info_f( "  Pre-sweeps:    %d", mg_sweeps_pre );
-        log.info_f( "  Post-sweeps:   %d", mg_sweeps_post );
-        log.info( "  Direct coarse: false" );
-    }
     log.info( "" );
     log.info( "Boundary conditions table (cell = (left,right)):" );
     log.info_f( "  %10s %14s %14s %14s", "", "x", "y", "z" );
@@ -339,25 +348,6 @@ int main( int argc, char *argv[] )
 
     free_energy_t free_energy_calc( vspace, step, cond, op_dist, phobic_energy{}, cahn_hilliard_jacobi_op->get_gamma() );
 
-    std::shared_ptr<precond_interface> precond;
-    if ( preconditioner_type == "diag" )
-    {
-        auto diag_precond = std::make_shared<smoother_t>( cahn_hilliard_jacobi_op, op_dist );
-        precond = diag_precond;
-    }
-    else // mg
-    {
-        mg_utils_t  mg_utils;
-        mg_params_t mg_params;
-
-        mg_utils.log              = &log;
-        mg_params.direct_coarse   = false;
-        mg_params.num_sweeps_pre  = mg_sweeps_pre;
-        mg_params.num_sweeps_post = mg_sweeps_post;
-
-        precond = std::make_shared<mg_t>( mg_utils, mg_params );
-    }
-
     // Verify that F_stationary(initial) norm
     vector_t F_init;
     vspace->init_vector( F_init );
@@ -415,37 +405,8 @@ int main( int argc, char *argv[] )
     bool         stopped_by_time_tol = false;
     scalar       last_F_x_norm       = F_init_norm;
 
-    std::shared_ptr<linsolver_base_t> lin_solver;
-    if ( solver_type == "jacobi" )
-    {
-        jacobi_solver::params solver_params;
-        solver_params.monitor.rel_tol                  = tolerance;
-        solver_params.monitor.max_iters_num            = max_iterations;
-        lin_solver = std::make_shared<jacobi_solver>( cahn_hilliard_jacobi_op, vspace, &log, solver_params, precond );
-    }
-    else // gmres
-    {
-        gmres_solver::params params_gmres;
-        params_gmres.monitor.rel_tol                      = tolerance;
-        params_gmres.monitor.max_iters_num                = max_iterations;
-        params_gmres.do_restart_on_false_ritz_convergence = true;
-        params_gmres.basis_size                           = gmres_basis;
-        params_gmres.batch_size                           = 1;
-        params_gmres.preconditioner_side                  = 'L';
-        params_gmres.reorthogonalization                  = true;
-        lin_solver = std::make_shared<gmres_solver>( cahn_hilliard_jacobi_op, vspace, &log, params_gmres, precond );
-    }
-
-    auto newton_iteration = std::make_shared<newton_iteration_t>( vspace, lin_solver );
-
-    auto newton_solver = std::make_shared<newton_solver_t>( vspace, &log, newton_iteration );
-    newton_solver->convergence_strategy()->set_tolerance( newton_tol );
-    newton_solver->convergence_strategy()->set_convergence_constants(
-        /*tolerance_*/ newton_tol,
-        /*maximum_iterations_*/ newton_max_iterations,
-        /*relax_tolerance_factor_*/ scalar( 1 ),
-        /*relax_tolerance_steps_*/ 0
-    );
+    auto newton_solver =
+        std::make_shared<newton_solver_t>( newton_solver_t::utils_hierarchy( backend, vspace ), newton_params );
 
     int ts = 0;
     while ( ts < max_time_steps )
