@@ -580,6 +580,37 @@ struct gmsh_mesh_elem_reference
         }
         return res;
     }
+    /// Find the permutation relating two orderings of the SAME face node set:
+    /// set2[i] = set1[perm[i]] for i < get_verts_n(face_type) (gather convention:
+    /// "applying perm to set1 yields set2"). Bitwise coordinate equality (the two lists
+    /// must come from the same upload source). Face element types: 2d faces (2/9 triangles,
+    /// 3 quads...) and 1d (1/8 lines); arrays sized by the caller (face_max_verts_n covers
+    /// all currently used face types). No type literals in the body - dispatch by
+    /// face_type through get_verts_n only.
+    /// If some node finds no pair: set perm[i] = -1 (TODO error - no throw).
+    __DEVICE_TAG__ void calc_face_nodes_perm( int face_type, const vec *set1, const vec *set2, int *perm ) const
+    {
+        int verts_num = get_verts_n( face_type );
+        for ( int i = 0; i < verts_num; ++i )
+        {
+            perm[i] = -1; //TODO node set mismatch: set2[i] has no bitwise-equal node in set1
+            for ( int j = 0; j < verts_num; ++j )
+                if ( set2[i] == set1[j] )
+                {
+                    perm[i] = j;
+                    break;
+                }
+        }
+    }
+    /// Apply a permutation to a node set: result[i] = set[perm[i]] for
+    /// i < get_verts_n(face_type) - the reindexing companion of calc_face_nodes_perm
+    /// (apply(face_type, set1, perm, res) reproduces set2).
+    __DEVICE_TAG__ void apply_face_nodes_perm( int face_type, const vec *set, const int *perm, vec *result ) const
+    {
+        int verts_num = get_verts_n( face_type );
+        for ( int i = 0; i < verts_num; ++i )
+            result[i] = set[perm[i]];
+    }
     //TODO see shape_func comment and ref_to_phys_jacob_det comment
     //NOTE for plananr elements 3rd component in reference coordinates is simply ignored
     __DEVICE_TAG__ void ref_to_phys( int elem_type, const vec *vertexes, const vec &ref, vec &res ) const

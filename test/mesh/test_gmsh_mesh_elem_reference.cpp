@@ -61,6 +61,16 @@ const int faces_tetra[4][3] = { { 0, 2, 1 }, { 0, 1, 3 }, { 0, 3, 2 }, { 3, 1, 2
 const int edges_tetra[6][2] = { { 0, 1 }, { 1, 2 }, { 2, 0 }, { 3, 0 }, { 3, 2 }, { 3, 1 } };
 const int edges_tri[3][2]   = { { 0, 1 }, { 1, 2 }, { 2, 0 } };
 
+//Valid TRI6 slot orderings of [c0, c1, c2, m01, m12, m20] (corner nodes first, mid-edge
+//nodes following the corner cycle): identity, rotation (even corner-part parity), reversal
+//(odd corner-part parity - the plan's example pi = (1 2)(3 5); the full 6-node parity is
+//always even, D3 subset A6).
+const int tri6_orderings[3][6] = {
+    { 0, 1, 2, 3, 4, 5 },
+    { 1, 2, 0, 4, 5, 3 },
+    { 0, 2, 1, 5, 4, 3 },
+};
+
 vec_t midpoint( const vec_t &a, const vec_t &b )
 {
     return vec_t( .5 * ( a[0] + b[0] ), .5 * ( a[1] + b[1] ), .5 * ( a[2] + b[2] ) );
@@ -69,6 +79,15 @@ vec_t midpoint( const vec_t &a, const vec_t &b )
 vec_t ref_vert( const elem_ref_t &ref, int elem_type, int i )
 {
     return ref.get_vert( elem_type, i );
+}
+
+//Physical nodes of face f of a straight tet (identity physical map) in the element-local
+//face_verts[11][f] order
+void face_nodes_11( const elem_ref_t &ref, int f, vec_t *nodes )
+{
+    int fvn = ref.get_face_verts_n( 11, f );
+    for ( int v = 0; v < fvn; ++v )
+        nodes[v] = ref_vert( ref, 11, ref.get_face_vert_i( 11, f, v ) );
 }
 
 struct affine_map_t
@@ -469,6 +488,169 @@ void test_primary_map_and_is_3d( const elem_ref_t &ref )
     check( !ref.is_2d( 12 ), "is_2d(12) == false" );
 }
 
+void test_face_nodes_perm( const elem_ref_t &ref )
+{
+    for ( int f = 0; f < 4; ++f )
+    {
+        int   fvn = ref.get_face_verts_n( 11, f );
+        vec_t set1[6];
+        face_nodes_11( ref, f, set1 );
+
+        for ( int o = 0; o < 3; ++o )
+        {
+            vec_t set2[6], res[6];
+            for ( int i = 0; i < fvn; ++i )
+                set2[i] = set1[tri6_orderings[o][i]];
+
+            int perm[6];
+            ref.calc_face_nodes_perm( 9, set1, set2, perm );
+            for ( int i = 0; i < fvn; ++i )
+            {
+                char name[128];
+                std::snprintf( name, sizeof( name ), "face %d order %d: perm[%d] == slot ordering", f, o, i );
+                check( perm[i] == tri6_orderings[o][i], name );
+            }
+
+            ref.apply_face_nodes_perm( 9, set1, perm, res );
+            for ( int i = 0; i < fvn; ++i )
+            {
+                char name[128];
+                std::snprintf( name, sizeof( name ), "face %d order %d: apply(set1, perm)[%d] == set2[%d]", f, o, i,
+                             i );
+                check( res[i] == set2[i], name );
+            }
+        }
+
+        //mismatch: one perturbed node of set2 -> exactly that perm entry is -1, the rest identity
+        vec_t set2_bad[6];
+        for ( int i = 0; i < fvn; ++i )
+            set2_bad[i] = set1[i];
+        set2_bad[2][0] += 1e-3;
+        int perm_bad[6];
+        ref.calc_face_nodes_perm( 9, set1, set2_bad, perm_bad );
+        for ( int i = 0; i < fvn; ++i )
+        {
+            char name[128];
+            std::snprintf( name, sizeof( name ), "face %d mismatch: perm[%d] == %d", f, i, ( i == 2 ? -1 : i ) );
+            check( perm_bad[i] == ( i == 2 ? -1 : i ), name );
+        }
+    }
+}
+
+void test_face_perm_parity_rule( const elem_ref_t &ref )
+{
+    //corner (primary) part parity: even for identity/rotation, odd (a transposition) for the
+    //reversal - pins the T5 orientation flag rule; the full 6-node parity is always even
+    const bool expect_odd_corner[3] = { false, false, true };
+
+    for ( int f = 0; f < 4; ++f )
+    {
+        int   fvn    = ref.get_face_verts_n( 11, f );
+        int   prim_n = ref.get_face_prim_verts_n( 11, f );
+        vec_t set1[6];
+        face_nodes_11( ref, f, set1 );
+
+        for ( int o = 0; o < 3; ++o )
+        {
+            vec_t set2[6];
+            for ( int i = 0; i < fvn; ++i )
+                set2[i] = set1[tri6_orderings[o][i]];
+            int perm[6];
+            ref.calc_face_nodes_perm( 9, set1, set2, perm );
+
+            int corner_parity = 0, full_parity = 0;
+            for ( int a = 0; a < prim_n; ++a )
+                for ( int b = a + 1; b < prim_n; ++b )
+                    if ( perm[a] > perm[b] )
+                        ++corner_parity;
+            for ( int a = 0; a < fvn; ++a )
+                for ( int b = a + 1; b < fvn; ++b )
+                    if ( perm[a] > perm[b] )
+                        ++full_parity;
+
+            char name[128];
+            std::snprintf( name, sizeof( name ), "face %d order %d: full perm parity even (D3 subset A6)", f, o );
+            check( full_parity % 2 == 0, name );
+            std::snprintf( name, sizeof( name ), "face %d order %d: corner parity %s", f, o,
+                           expect_odd_corner[o] ? "odd" : "even" );
+            check( ( corner_parity % 2 == 1 ) == expect_odd_corner[o], name );
+        }
+    }
+}
+
+void test_face_perm_lifting_identity( const elem_ref_t &ref )
+{
+    cubature_t cub;
+
+    //straight tet, identity physical map: physical nodes == reference nodes
+    //(the identity holds for any affine map - both sides commute with it)
+    vec_t nodes11[10];
+    for ( int i = 0; i < 10; ++i )
+        nodes11[i] = ref_vert( ref, 11, i );
+
+    for ( int f = 0; f < 4; ++f )
+    {
+        int   fvn = ref.get_face_verts_n( 11, f );
+        vec_t L[6], R[6], C[6], R2[6];
+        face_nodes_11( ref, f, L );
+        ref.get_face_verts( 11, f, R );   //reference coords of the L ordering
+
+        for ( int o = 0; o < 3; ++o )
+        {
+            for ( int i = 0; i < fvn; ++i )
+                C[i] = L[tri6_orderings[o][i]];
+            int perm[6];
+            ref.calc_face_nodes_perm( 9, L, C, perm );    //C[i] = L[perm[i]]
+            ref.apply_face_nodes_perm( 9, R, perm, R2 );  //R2[i] = R[perm[i]]
+
+            //type-2 order-4 cubature points on the reference triangle (3rd component is 0)
+            int pnts_n = cub.get_pnts_n( 2, 4 );
+            for ( int p = 0; p < pnts_n; ++p )
+            {
+                vec_t face_ref = cub.get_pnt( 2, 4, p );
+                vec_t elem_loc;
+                ref.ref_to_phys( 9, R2, face_ref, elem_loc );
+
+                //map_e(elem_loc) == g_pnt: the type-11 element map at the lifted element
+                //reference coords == the canonical face map at face_ref
+                vec_t lifted, canonical;
+                ref.ref_to_phys( 11, nodes11, elem_loc, lifted );
+                ref.ref_to_phys( 9, C, face_ref, canonical );
+
+                char name[128];
+                std::snprintf( name, sizeof( name ), "face %d order %d pnt %d: lifting identity", f, o, p );
+                check_vec_close( lifted, canonical, 1e-12, name );
+            }
+        }
+    }
+}
+
+void test_face_normal_orientation( const elem_ref_t &ref )
+{
+    vec_t nodes11[10];
+    for ( int i = 0; i < 10; ++i )
+        nodes11[i] = ref_vert( ref, 11, i );
+    vec_t elem_center( .25, .25, .25 );   //centroid of the reference tet
+
+    for ( int f = 0; f < 4; ++f )
+    {
+        vec_t face_vertexes[6];
+        face_nodes_11( ref, f, face_vertexes );
+
+        vec_t bary_ref( 1. / 3., 1. / 3., 0. );
+        vec_t n = ref.embedded_elem_norm( 9, face_vertexes, bary_ref );
+        n /= n.norm2();
+
+        //for a straight face the P2 face map is affine, so bary_ref maps to the face centroid
+        vec_t face_point;
+        ref.ref_to_phys( 9, face_vertexes, bary_ref, face_point );
+
+        char name[128];
+        std::snprintf( name, sizeof( name ), "face %d: face_verts winding normal points away from elem center", f );
+        check( scalar_prod( n, face_point - elem_center ) > 0., name );
+    }
+}
+
 } /// namespace
 
 int main()
@@ -485,6 +667,10 @@ int main()
     test_jacob_det( ref, rng );
     test_type9_surface_metric( ref );
     test_primary_map_and_is_3d( ref );
+    test_face_nodes_perm( ref );
+    test_face_perm_parity_rule( ref );
+    test_face_perm_lifting_identity( ref );
+    test_face_normal_orientation( ref );
 
     if ( failures != 0 )
     {
