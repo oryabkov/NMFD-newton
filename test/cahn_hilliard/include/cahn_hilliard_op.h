@@ -204,10 +204,21 @@ public:
         return mobility_;
     }
 
+    PhobicEnergy get_potential() const noexcept
+    {
+        return phobic_en_;
+    }
+
     void set_mobility( const Mobility &mobility )
     {
         mobility_ = mobility;
         jacobi_op_->set_mobility( mobility );
+    }
+
+    void set_potential( const PhobicEnergy &potential )
+    {
+        phobic_en_ = potential;
+        jacobi_op_->set_potential( potential );
     }
     void set_gamma( scalar_type gamma )
     {

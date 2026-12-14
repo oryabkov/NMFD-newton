@@ -118,6 +118,7 @@ public:
         b_cond_ = std::make_unique<boundary_cond_type>( op->get_b_cond() );
         gamma_  = op->get_gamma();
         mobility_ = op->get_mobility();
+        phobic_en_ = op->get_potential();
 
         // Always recreate lin_vector_wrap_ with the current VectorSpace
         lin_vector_wrap_ = std::make_unique<vector_wrap_t>( *vspace_ );

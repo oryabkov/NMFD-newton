@@ -2,8 +2,14 @@
 #define __MOBILITY_H__
 
 #include <cmath>
+#include <string>
+
 #include <scfd/utils/device_tag.h>
 #include <scfd/utils/scalar_traits.h>
+
+#ifdef NMFD_ENABLE_NLOHMANN
+#include <nlohmann/json.hpp>
+#endif
 
 
 namespace tests
@@ -14,7 +20,39 @@ template <class Scalar>
 class constant_mobility
 {
 public:
-    constant_mobility(Scalar D = 1.0): D_(D)
+    using scalar_type = Scalar;
+
+    struct params
+    {
+        Scalar D = Scalar( 1.0 );
+
+        params( const std::string & = "", const std::string & = "" )
+        {
+        }
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json( const nlohmann::json &j )
+        {
+            D = j.value( "D", D );
+        }
+        nlohmann::json to_json() const
+        {
+            return { { "D", D } };
+        }
+#endif
+    };
+    using params_hierarchy = params;
+    struct utils
+    {
+        utils() = default;
+        template <class BackendT, class VecSpacePtr>
+        utils( BackendT &, VecSpacePtr )
+        {
+        }
+    };
+    using utils_hierarchy = utils;
+
+    constant_mobility( const utils_hierarchy & = utils_hierarchy(), const params_hierarchy &prm = params_hierarchy() )
+        : D_( prm.D )
     {
     }
 
@@ -39,7 +77,41 @@ class parabolic_mobility
     using st = scfd::utils::scalar_traits<Scalar>;
 
 public:
-    parabolic_mobility(Scalar D = 1.0, Scalar offset=0.5): D_(1), offset_(1e-5)
+    using scalar_type = Scalar;
+
+    struct params
+    {
+        Scalar D      = Scalar( 1.0 );
+        Scalar offset = Scalar( 0.5 );
+
+        params( const std::string & = "", const std::string & = "" )
+        {
+        }
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json( const nlohmann::json &j )
+        {
+            D      = j.value( "D", D );
+            offset = j.value( "offset", offset );
+        }
+        nlohmann::json to_json() const
+        {
+            return { { "D", D }, { "offset", offset } };
+        }
+#endif
+    };
+    using params_hierarchy = params;
+    struct utils
+    {
+        utils() = default;
+        template <class BackendT, class VecSpacePtr>
+        utils( BackendT &, VecSpacePtr )
+        {
+        }
+    };
+    using utils_hierarchy = utils;
+
+    parabolic_mobility( const utils_hierarchy & = utils_hierarchy(), const params_hierarchy &prm = params_hierarchy() )
+        : D_( prm.D ), offset_( prm.offset )
     {
         A_ = D_*D_ - offset_*offset_;
         // B_ = offset_*offset_ / A_;

@@ -149,6 +149,7 @@ public:
             coarse_dist, op.get_time_derivative() );
 
         coarse_op->set_mobility( op.get_mobility() );
+        coarse_op->set_potential( op.get_potential() );
         coarse_op->set_gamma( new_gamma );
 
         // Restrict the linearization point from fine to coarse level

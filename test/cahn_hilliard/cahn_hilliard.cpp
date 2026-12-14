@@ -13,11 +13,10 @@
 
 #include "common.h"
 
-// Problem
-// using phobic_energy     = tests::logarithmic_potential<scalar>;
-using phobic_energy     = tests::double_well_potential<scalar>;
-// using mobility_t        = tests::parabolic_mobility<scalar>;
-using mobility_t        = tests::constant_mobility<scalar>;
+// Problem: the potential and mobility types are runtime-switchable (config-selected)
+using phobic_energy = tests::potential_runtime<
+    tests::double_well_potential<scalar>, tests::logarithmic_potential<scalar>, tests::zero_potential<scalar>>;
+using mobility_t = tests::mobility_runtime<tests::constant_mobility<scalar>, tests::parabolic_mobility<scalar>>;
 
 using time_derivative_t = tests::time_derivative<vec_ops_t, tensor_t>;
 
@@ -332,8 +331,9 @@ int main( int argc, char *argv[] )
     auto cahn_hilliard_op        = std::make_shared<cahn_hilliard_op_t>(
         vspace, step, cond, op_dist, rhs, cahn_hilliard_jacobi_op, time_derivative );
 
-    // Set D and gamma parameters
-    auto mobility = mobility_t( D );
+    mobility_t::params_hierarchy mobility_params;
+    mobility_params.constant.D = D;
+    mobility_t mobility( mobility_t::utils_hierarchy(), mobility_params );
     cahn_hilliard_op->set_mobility( mobility );
     cahn_hilliard_op->set_gamma( gamma );
 
