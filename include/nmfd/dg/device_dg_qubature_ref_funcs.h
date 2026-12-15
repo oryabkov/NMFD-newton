@@ -553,11 +553,37 @@ struct device_dg_qubature_ref_funcs
                 c0[ii1] = dg_ref().coords_shifts( i, ii1 );
             }
 
+            typename elem_reference_t::vec nodes[elem_reference_t::max_verts_n];
+            if ( elem_type == 11 )
+                for ( int node_i = 0; node_i < elem_ref().get_verts_n( elem_type ); ++node_i )
+                    nodes[node_i] = mesh().elems_vertexes.get_vec( i, node_i );
+
             for ( int face_i = 0; face_i < elem_ref().get_faces_n( elem_type ); ++face_i )
             {
                 Ord face_id                                    = mesh().elems_faces_ids( i, face_i );
+                elem_type_ord_t face_type                      = mesh().get_face_type( face_id );
+                const auto &face_q_loc                         = cub_ref().get_elem_cubature( face_type );
                 int face_pnts_n                                = dg_ref().et_face_qubature_pnts_n( face_id );
                 dg_ref().et_qubature_faces_pnts_n( i, face_i ) = face_pnts_n;
+
+                /// ordering correction result: canonical-order reference face vertexes (filled below)
+                typename elem_reference_t::vec R2[elem_reference_t::face_max_verts_n];
+                if ( elem_type == 11 )
+                {
+                    int fvn = elem_ref().get_face_verts_n( elem_type, face_i );
+                    typename elem_reference_t::vec C[elem_reference_t::face_max_verts_n];   // canonical
+                    typename elem_reference_t::vec L[elem_reference_t::face_max_verts_n];   // element-local
+                    for ( int v = 0; v < fvn; ++v )
+                    {
+                        C[v] = mesh().faces_vertexes.get_vec( face_id, v );
+                        L[v] = mesh().elems_vertexes.get_vec( i, elem_ref().get_face_vert_i( elem_type, face_i, v ) );
+                    }
+                    int perm[elem_reference_t::face_max_verts_n];
+                    elem_ref().calc_face_nodes_perm( face_type, L, C, perm );    // C[i] = L[perm[i]]
+                    typename elem_reference_t::vec R[elem_reference_t::face_max_verts_n];
+                    elem_ref().get_face_verts( elem_type, face_i, R );           // reference coords of the L ordering
+                    elem_ref().apply_face_nodes_perm( face_type, R, perm, R2 );  // R2[i] = R[perm[i]]
+                }
                 for ( int pnt_i = 0; pnt_i < face_pnts_n; ++pnt_i )
                 {
                     dg_ref().et_qubature_faces_weights( i, face_i, pnt_i ) =
@@ -569,8 +595,28 @@ struct device_dg_qubature_ref_funcs
                     }
                     /// qudrature point in global coordinates
                     vec_t g_pnt = dg_ref().et_face_qubature_pnts.get_vec( face_id, pnt_i );
-                    /// qudrature point in element local coordinates
-                    vec_t elem_loc_pnt = J_inv * ( g_pnt - c0 );
+                    vec_t elem_loc_pnt;
+                    if ( elem_type == 11 )
+                    {
+                        /// face qubature point in the face's canonical reference frame -> element
+                        /// reference coordinates via the reference class lifting (no physical
+                        /// inverse map needed - curved-ready); R2 carries the ordering correction
+                        const auto &face_ref = face_q_loc.get_pnt( dg_ref().faces_qub_order, pnt_i );
+                        elem_ref().ref_to_phys( face_type, R2, face_ref, elem_loc_pnt );
+
+                        /// per-point Jacobian at elem_loc_pnt (elem_tangent columns); reuse the
+                        /// J_inv slot so the derivative expression below stays uniform for all cases
+                        mat_t J_pnt;
+                        for ( int j = 0; j < dim; ++j )
+                        {
+                            vec_t col = elem_ref().elem_tangent( elem_type, nodes, elem_loc_pnt, j );
+                            for ( int ii1 = 0; ii1 < dim; ++ii1 )
+                                J_pnt( ii1, j ) = col[ii1];
+                        }
+                        J_inv = inv( J_pnt );
+                    }
+                    else
+                        elem_loc_pnt = J_inv * ( g_pnt - c0 );
 
                     for ( int basis_i = 0; basis_i < dg_ref().max_basis_size; ++basis_i )
                     {
