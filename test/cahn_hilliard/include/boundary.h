@@ -113,20 +113,6 @@ public:
                     for ( int c = 0; c < tensor_dim; ++c )
                         right[a][c] = r.at( a ).at( c ).get<int>();
             }
-            // The balancer represents periodicity per axis, so a one-sided periodic wall
-            // cannot be expressed.
-            const char *axes[]  = { "x", "y", "z" };
-            const char *comps[] = { "psi", "phi" };
-            for ( int a = 0; a < dim; ++a )
-            {
-                for ( int c = 0; c < tensor_dim; ++c )
-                {
-                    if ( ( left[a][c] == 0 ) != ( right[a][c] == 0 ) )
-                        throw std::invalid_argument(
-                            std::string( "periodic boundary condition must be symmetric: axis " ) + axes[a] +
-                            ", component " + comps[c] );
-                }
-            }
         }
         nlohmann::json to_json() const
         {
@@ -146,6 +132,23 @@ public:
                      { "gamma", gamma } };
         }
 #endif
+        void validate_periodic_symmetry() const
+        {
+            // The balancer represents periodicity per axis, so a one-sided periodic wall
+            // cannot be expressed.
+            const char *axes[]  = { "x", "y", "z" };
+            const char *comps[] = { "psi", "phi" };
+            for ( int a = 0; a < dim; ++a )
+            {
+                for ( int c = 0; c < tensor_dim; ++c )
+                {
+                    if ( ( left[a][c] == 0 ) != ( right[a][c] == 0 ) )
+                        throw std::invalid_argument(
+                            std::string( "periodic boundary condition must be symmetric: axis " ) + axes[a] +
+                            ", component " + comps[c] );
+                }
+            }
+        }
     };
     using params_hierarchy = params;
     struct utils

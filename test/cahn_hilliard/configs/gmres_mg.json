@@ -25,16 +25,27 @@
     "convergence_strategy": { "abs_tol": 1e-10, "max_iters_num": 10, "relax_tolerance_factor": 1.0 }
   },
   "problem": {
+    "domains": [
+      {
+        "Nx": 16,
+        "Ny": 16,
+        "Nz": 16,
+        "Lx": 1.0,
+        "Ly": 1.0,
+        "Lz": 1.0,
+        "origin": [0.0, 0.0, 0.0],
+        "boundary_conditions": {
+          // Flat number tables, as in the code: per axis, per tensor component (psi, phi).
+          "left": [[0, 0], [0, 0], [1, 2]],
+          "right": [[0, 0], [0, 0], [1, 1]],
+          "cos_theta": 0.5
+        }
+      }
+    ],
     "physics": {
       "gamma": 1e-4,
       "potential": { "type": "double_well" },
       "mobility": { "type": "constant", "D": 1.0 }
-    },
-    "boundary_conditions": {
-      // Flat number tables, as in the code: per axis, per tensor component (psi, phi).
-      "left": [[0, 0], [0, 0], [1, 2]],
-      "right": [[0, 0], [0, 0], [1, 1]],
-      "cos_theta": 0.5
     },
     "initial_condition": {
       "type": "droplet",

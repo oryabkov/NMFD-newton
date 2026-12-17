@@ -12,6 +12,11 @@ namespace tests
 /**
  * Writes a 3D tensor field solution to a binary file.
  * Format: [dims (3x int32)] [n_components (int32)] [data (float32)]
+ *
+ * TODO(paraview): this writer assumes a single rectangular global domain. Multi-domain
+ * output (T/L channels) is intentionally left as a stub until the ParaView-friendly format
+ * is designed: either per-domain VTK/VTI files with a manifest, or a global rectilinear
+ * grid with an active-domain mask and per-domain metadata.
  */
 template <class VectorSpace, class Part, template <class> class BinaryFile>
 class solution_writer

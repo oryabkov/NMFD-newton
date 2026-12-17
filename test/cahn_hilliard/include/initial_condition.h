@@ -22,6 +22,7 @@ struct fill_geometry
     using grid_step_type = scfd::static_vec::vec<scalar_type, VectorSpace::dim>;
 
     grid_step_type step;
+    grid_step_type origin = grid_step_type::make_zero();
     idx_nd_type    range;
     idx_nd_type    offset;
 };
@@ -83,9 +84,9 @@ public:
             {
                 for ( int k = 0; k < utils_.range[2]; k++ )
                 {
-                    scalar_type x_ = utils_.step[0] * ( scalar_type( 0.5 ) + i + utils_.offset[0] );
-                    scalar_type y_ = utils_.step[1] * ( scalar_type( 0.5 ) + j + utils_.offset[1] );
-                    scalar_type z_ = utils_.step[2] * ( scalar_type( 0.5 ) + k + utils_.offset[2] );
+                    scalar_type x_ = utils_.origin[0] + utils_.step[0] * ( scalar_type( 0.5 ) + i + utils_.offset[0] );
+                    scalar_type y_ = utils_.origin[1] + utils_.step[1] * ( scalar_type( 0.5 ) + j + utils_.offset[1] );
+                    scalar_type z_ = utils_.origin[2] + utils_.step[2] * ( scalar_type( 0.5 ) + k + utils_.offset[2] );
 
                     view( i, j, k, 0 ) = scalar_type( 0 );
 
@@ -160,9 +161,9 @@ public:
             {
                 for ( int k = 0; k < utils_.range[2]; k++ )
                 {
-                    scalar_type x_ = utils_.step[0] * ( scalar_type( 0.5 ) + i + utils_.offset[0] );
-                    scalar_type y_ = utils_.step[1] * ( scalar_type( 0.5 ) + j + utils_.offset[1] );
-                    scalar_type z_ = utils_.step[2] * ( scalar_type( 0.5 ) + k + utils_.offset[2] );
+                    scalar_type x_ = utils_.origin[0] + utils_.step[0] * ( scalar_type( 0.5 ) + i + utils_.offset[0] );
+                    scalar_type y_ = utils_.origin[1] + utils_.step[1] * ( scalar_type( 0.5 ) + j + utils_.offset[1] );
+                    scalar_type z_ = utils_.origin[2] + utils_.step[2] * ( scalar_type( 0.5 ) + k + utils_.offset[2] );
 
                     view( i, j, k, 0 ) = scalar_type( 0 );
                     view( i, j, k, 1 ) = prm_.amplitude * perlin_noise_3d( x_, y_, z_, prm_.seed );

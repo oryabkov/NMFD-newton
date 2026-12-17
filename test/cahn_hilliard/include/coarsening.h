@@ -120,7 +120,21 @@ public:
         part_type coarse_part = op.get_partitioner();
         for ( int j = 0; j < dim; ++j )
         {
+            if ( coarse_part.dom_size[j] % big_ordinal_type( 2 ) != 0 )
+                throw std::runtime_error(
+                    "coarsening: domain geometry is not dyadically aligned (dom_size must be even for MG)"
+                );
             coarse_part.dom_size[j] /= big_ordinal_type( 2 );
+        }
+        for ( const auto &r : coarse_part.proc_rects )
+        {
+            for ( int j = 0; j < dim; ++j )
+            {
+                if ( r.i1[j] % big_ordinal_type( 2 ) != 0 || r.i2[j] % big_ordinal_type( 2 ) != 0 )
+                    throw std::runtime_error(
+                        "coarsening: domain geometry is not dyadically aligned (proc_rects must be even for MG)"
+                    );
+            }
         }
         for ( auto &r : coarse_part.proc_rects )
         {

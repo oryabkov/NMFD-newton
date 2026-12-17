@@ -15,6 +15,9 @@
 #include <nlohmann/json.hpp>
 
 #include "common.h"
+#include "include/domain.h"
+#include "include/domain_distributor.h"
+#include "include/domain_layout.h"
 
 namespace tests
 {
@@ -50,7 +53,8 @@ public:
     using rect_type           = ::rect_t;
     using big_rect_type       = ::big_rect_t;
     using periodic_flags_type = ::periodic_flags_t;
-    using dist_type           = ::dist_t;
+    using base_dist_type      = ::dist_t;
+    using dist_type           = tests::domain_distributor<base_dist_type, ::dist_for_each_t, ::dim>;
     using dist_ptr            = std::shared_ptr<dist_type>;
     using part_type           = ::part_t;
 
@@ -67,6 +71,10 @@ public:
 
     using boundary_cond_type        = tests::boundary_cond<vector_space_type>;
     using boundary_cond_params_type = typename boundary_cond_type::params_hierarchy;
+
+    using domain_type        = tests::domain<vector_space_type>;
+    using domain_params_type = typename domain_type::params_hierarchy;
+    using domain_layout_type = tests::domain_layout<vector_space_type, part_type>;
 
     using droplet_ic_type       = tests::droplet_ic<vector_space_type>;
     using random_ic_type        = tests::random_ic<vector_space_type>;
@@ -140,14 +148,20 @@ public:
 #endif
         meta["num_procs"]  = comm_world_.num_procs;
         meta["tensor_dim"] = tensor_dim;
-        meta["dofs"]       = static_cast<long long>( run_.grid_size ) * run_.grid_size * run_.grid_size * tensor_dim;
+        meta["dofs"]       = total_dofs_;
+
+        nlohmann::json problem = {
+            { "physics", jacobi_params_.to_json() },
+            { "initial_condition", ic_params_.to_json() },
+            { "time", time }
+        };
+        nlohmann::json domains_json = nlohmann::json::array();
+        for ( const auto &dom : layout_->get_effective_domains() )
+            domains_json.push_back( dom.to_json() );
+        problem["domains"] = domains_json;
 
         return { { "solver", newton_params_.to_json() },
-                 { "problem",
-                   { { "physics", jacobi_params_.to_json() },
-                     { "boundary_conditions", global_bc_params_.to_json() },
-                     { "initial_condition", ic_params_.to_json() },
-                     { "time", time } } },
+                 { "problem", problem },
                  { "run", run },
                  { "meta", meta } };
     }
@@ -194,8 +208,16 @@ public:
         // Save initial approximation (index 0) if requested
         if ( run_.save_coords )
         {
-            std::string numerical_file = run_.output_dir + "/solution/numerical_0.bin";
-            writer_->write( solution_, numerical_file );
+            if ( writer_ )
+            {
+                std::string numerical_file = run_.output_dir + "/solution/numerical_0.bin";
+                writer_->write( solution_, numerical_file );
+            }
+            else
+            {
+                // TODO(paraview): replace with the ParaView-oriented multi-domain writer.
+                log_.info( "Multi-domain solution snapshots are not implemented yet (TODO: ParaView output)" );
+            }
         }
 
         // Solve and measure time for each time step
@@ -297,7 +319,7 @@ public:
             time_derivative_->set_previous_state( solution_ );
 
             // Save numerical solution at each step if requested
-            if ( run_.save_coords )
+            if ( run_.save_coords && writer_ )
             {
                 std::string numerical_file = run_.output_dir + "/solution/numerical_" + std::to_string( ts + 1 ) + ".bin";
                 writer_->write( solution_, numerical_file );
@@ -330,7 +352,7 @@ public:
         report.total_time_ms    = total_time_ms;
         tests::log_final_report( log_, report );
 
-        if ( run_.save_coords )
+        if ( run_.save_coords && writer_ )
         {
             log_.info( "" );
             log_.info( "Saved solutions:" );
@@ -367,9 +389,6 @@ private:
         ch_params_.from_json( physics );
         free_energy_params_.from_json( physics );
 
-        global_bc_params_.from_json( problem.at( "boundary_conditions" ) );
-        global_bc_params_.gamma = jacobi_params_.gamma;
-
         ic_params_.from_json( problem.at( "initial_condition" ) );
 
         const nlohmann::json &time = problem.at( "time" );
@@ -379,47 +398,37 @@ private:
         time_tol_    = time.value( "tol", time_tol_ );
 
         gamma_          = jacobi_params_.gamma;
-        cos_theta_      = global_bc_params_.cos_theta;
         dt_inf_         = scheduler_params_.dt_inf;
         max_time_steps_ = ( run_.max_time_steps_override > 0 ) ? run_.max_time_steps_override : max_steps_;
 
-        if ( comm_world_.num_procs < 1 || ( comm_world_.num_procs & ( comm_world_.num_procs - 1 ) ) != 0 )
-            throw std::runtime_error( "process count must be a power of two." );
+        if ( !problem.contains( "domains" ) )
+            throw std::runtime_error( "missing required 'problem.domains' section" );
+        const nlohmann::json &domains_json = problem.at( "domains" );
+        if ( !domains_json.is_array() || domains_json.empty() )
+            throw std::runtime_error( "problem.domains must be a non-empty array" );
 
-        if ( run_.grid_size < 2 || ( run_.grid_size & ( run_.grid_size - 1 ) ) != 0 )
-            throw std::runtime_error( "grid_size must be a power of two" );
-
-        step_ = grid_step_type::make_ones() / scalar_type( run_.grid_size );
-
-        big_idx_type dom_sz( run_.grid_size, run_.grid_size, run_.grid_size );
-        part_ = part_type( comm_world_, dom_sz );
-
-        tests::balancer<dim, ord_t, big_ord_t, tensor_dim> bal;
-
-        std::vector<big_rect_type> proc_rects;
-        big_rect_type              my_own_glob_rect;
-        int                        left_bc[3][2];
-        int                        right_bc[3][2];
-        periodic_flags_type        periodic_flags;
-        try
+        std::vector<domain_type> domains;
+        domains.reserve( domains_json.size() );
+        for ( const auto &entry : domains_json )
         {
-            bal.balance(
-                dom_sz, comm_world_.num_procs, comm_world_.myid, global_bc_params_.left, global_bc_params_.right, proc_rects,
-                my_own_glob_rect, left_bc, right_bc, periodic_flags );
+            domain_type dom;
+            dom.get_params().from_json( entry );
+            domains.push_back( dom );
         }
-        catch ( const std::exception &e )
-        {
-            throw std::runtime_error( std::string( "domain decomposition failed: " ) + e.what() );
-        }
-        part_.proc_rects = proc_rects;
 
-        writer_ = std::make_unique<writer_type>( part_, tensor_dim );
+        layout_ = std::make_unique<domain_layout_type>( domains, comm_world_, gamma_ );
+        step_   = layout_->get_step();
+        range_  = layout_->get_local_range();
+        part_   = layout_->get_partitioner();
+        const periodic_flags_type &periodic_flags = layout_->get_periodic_flags();
 
-        rect_type my_own_loc_rect = rect_type( idx_nd_type::make_zero(), my_own_glob_rect.calc_size() );
-        range_                    = my_own_loc_rect.calc_size();
+        cond_ = boundary_cond_type( boundary_cond_type::utils_hierarchy(), layout_->get_local_bc_params() );
 
-        boundary_cond_params_type cond_params( left_bc, right_bc, gamma_, cos_theta_ );
-        cond_ = boundary_cond_type( boundary_cond_type::utils_hierarchy(), cond_params );
+        // TODO(paraview): multi-domain output needs a ParaView-friendly writer; skip it for now.
+        if ( !layout_->is_multi_domain() )
+            writer_ = std::make_unique<writer_type>( part_, tensor_dim );
+
+        total_dofs_ = layout_->get_total_cells() * static_cast<long long>( tensor_dim );
 
         // Distributor initialization: fills interior-interface halos and wraps the physical periodic
         // walls; halos at dirichlet walls are filled but ignored by the kernel.
@@ -437,11 +446,13 @@ private:
         // Initialize the solution from the selected initial condition.
         {
             initial_condition_type::utils_hierarchy ic_utils;
-            ic_utils.step = step_;
+            ic_utils.step   = step_;
+            ic_utils.origin = layout_->get_physical_origin();
+            const auto &local_offset = layout_->get_local_offset();
             for ( int a = 0; a < dim; ++a )
             {
                 ic_utils.range[a]  = static_cast<int>( range_[a] );
-                ic_utils.offset[a] = static_cast<int>( my_own_glob_rect.i1[a] );
+                ic_utils.offset[a] = static_cast<int>( local_offset[a] );
             }
             initial_condition_type initial_condition( ic_utils, ic_params_ );
             initial_condition.fill( solution_ );
@@ -507,12 +518,13 @@ private:
     jacobi_op_params_type       jacobi_params_;
     cahn_hilliard_op_params_type ch_params_;
     free_energy_params_type     free_energy_params_;
-    boundary_cond_params_type   global_bc_params_;
     initial_condition_params_type ic_params_;
     scheduler_params_type       scheduler_params_;
 
+    std::unique_ptr<domain_layout_type> layout_;
+    long long                   total_dofs_ = 0;
+
     scalar_type gamma_          = physics_defaults<scalar_type>::gamma;
-    scalar_type cos_theta_      = physics_defaults<scalar_type>::cos_theta;
     scalar_type dt_inf_         = scalar_type( 1 );
     scalar_type time_tol_       = std::is_same<scalar_type, float>::value ? scalar_type( 5e-6f ) : scalar_type( 1e-10 );
     int         max_steps_      = 10;
