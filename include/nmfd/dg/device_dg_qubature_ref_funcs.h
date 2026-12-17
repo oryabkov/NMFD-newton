@@ -184,8 +184,10 @@ struct device_dg_qubature_ref_funcs
             J_inv = inv( J );
             det_J = det( J );
 
-            /// TODO only linear elements for now
-            dg_ref().linearity_flags( i ) = true;
+            /// NOTE type-driven linearity: a type is linear iff it equals its primary (linear)
+            /// type. Straight tet10 is treated as nonlinear - its per-point path reproduces the
+            /// affine result up to ulp level.
+            dg_ref().linearity_flags( i ) = ( elem_type == nmfd::mesh::get_gmsh_primary_elem_type( elem_type ) );
 
             dg_ref().coords_jacobs_dets( i ) = det_J;
 
@@ -250,7 +252,8 @@ struct device_dg_qubature_ref_funcs
             {
                 /// Straight second order tets: P2 shape funcs reproduce the corner based affine map
                 /// exactly, but go through the generic shape function path (per qubature point Jacobian)
-                /// to be ready for curved geometry (then linearity_flags must be switched off here too).
+                /// to be ready for curved geometry (linearity_flags is already switched off for this
+                /// type in calc_loc_coords).
                 /// elems_vertexes upload already stores the full gmsh ordered node list (corners first)
                 typename elem_reference_t::vec nodes[elem_reference_t::max_verts_n];
                 for ( int node_i = 0; node_i < elem_ref().get_verts_n( elem_type ); ++node_i )
@@ -411,8 +414,9 @@ struct device_dg_qubature_ref_funcs
                 /// TODO
             }
 
-            /// TODO only linear elements for now
-            dg_ref().face_linearity_flags( i ) = true;
+            /// NOTE type-driven linearity (see calc_loc_coords): types 2,3 are linear; 9,10 are
+            /// not - their per-point path reproduces the affine result up to ulp level.
+            dg_ref().face_linearity_flags( i ) = ( face_type == nmfd::mesh::get_gmsh_primary_elem_type( face_type ) );
 
             dg_ref().face_coords_integral_muls( i ) = integral_mul_J;
 
@@ -913,16 +917,10 @@ struct device_dg_qubature_ref_funcs
         __DEVICE_TAG__ void operator()( const Ord &i ) const
         {
             elem_type_ord_t elem_type      = mesh().get_elem_type( i );
-            bool            is_elem_linear = dg_ref().linearity_flags( i );
             const auto     &elem_basis_ref = basis_ref().get_elem_basis_ref( elem_type );
 
-            if ( !is_elem_linear )
-            {
-                /// TODO where do we store basis in this case?
-                printf( "convert_basis_coeffs_into_monom_coeffs: nonlinear case NOT IMPLEMENTED YET!" );
-                return;
-            }
-
+            /// NOTE geometry-free conversion (primary-basis monomial coeffs only): valid for all
+            /// supported types incl. nonlinear ones (type 11)
             for ( int mon_i = 0; mon_i < dg_ref().polylen; ++mon_i )
             {
                 T mon_coeff( 0 );
