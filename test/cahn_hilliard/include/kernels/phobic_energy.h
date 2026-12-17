@@ -7,10 +7,11 @@
 #include <scfd/utils/device_tag.h>
 #include <scfd/utils/scalar_traits.h>
 
+#include "../physics_defaults.h"
+
 #ifdef NMFD_ENABLE_NLOHMANN
 #include <nlohmann/json.hpp>
 #endif
-
 
 namespace tests
 {
@@ -32,7 +33,6 @@ public:
         }
         nlohmann::json to_json() const
         {
-            // An object, not null: the runtime composes child dumps via insert().
             return nlohmann::json::object();
         }
 #endif
@@ -78,7 +78,7 @@ public:
 
     struct params
     {
-        Scalar omega = Scalar( 3.0 );
+        Scalar omega = physics_defaults<scalar_type>::omega;
 
         params( const std::string & = "", const std::string & = "" )
         {

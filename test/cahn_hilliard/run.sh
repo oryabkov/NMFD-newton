@@ -8,6 +8,9 @@
 # Usage:
 #   ./run.sh [wrapper flags] <binary> <solver> <preconditioner> <grid_size> <prefix> [binary flags...]
 #
+# The universal cahn_hilliard driver takes only <grid_size> <prefix>: its solver and
+# preconditioner types come from --config.
+#
 # <binary> is looked up in bin/, whether given as a bare name
 # (test_cahn_hilliard_cuda_d.bin) or already prefixed (bin/test_cahn_hilliard_cuda_d.bin).
 #
@@ -24,8 +27,8 @@
 #   ./run.sh --omp 4 binary_omp_d.bin gmres mg 16 test --verbose
 #   ./run.sh -np 4 --omp 2 --gpus 4 binary_mpi_cuda_d.bin gmres mg 16 test --verbose
 #
-# The 4th non-flag token after the binary name (solver preconditioner
-# grid_size prefix) is treated as the prefix and replaced in place with
+# The prefix token (2nd non-flag token after the binary name for the universal
+# cahn_hilliard driver, 4th for the test_* drivers) is replaced in place with
 # data/<prefix>_<timestamp>, which is created before the run.
 
 set -euo pipefail
@@ -86,12 +89,19 @@ fi
 
 ARGS=("$@")
 
+# The universal driver takes grid_size prefix; the test_* drivers keep
+# solver preconditioner grid_size prefix.
+PREFIX_NON_FLAG_INDEX=4
+case "$BINARY_NAME" in
+    cahn_hilliard*) PREFIX_NON_FLAG_INDEX=2 ;;
+esac
+
 PREFIX_INDEX=-1
 NON_DASH_COUNT=0
 for i in "${!ARGS[@]}"; do
     if [[ "${ARGS[$i]}" != -* ]]; then
         NON_DASH_COUNT=$((NON_DASH_COUNT + 1))
-        if [[ "$NON_DASH_COUNT" -eq 4 ]]; then
+        if [[ "$NON_DASH_COUNT" -eq "$PREFIX_NON_FLAG_INDEX" ]]; then
             PREFIX_INDEX="$i"
             break
         fi
@@ -99,8 +109,9 @@ for i in "${!ARGS[@]}"; do
 done
 
 if [[ "$PREFIX_INDEX" -eq -1 ]]; then
-    echo "error: expected <solver> <preconditioner> <grid_size> <prefix> after the binary name" >&2
+    echo "error: expected the prefix token after the binary name (2nd for the cahn_hilliard driver, 4th for the test_* drivers)" >&2
     echo "usage: ./run.sh [--np N] [--omp T] [--gpus G] <binary_name> <solver> <preconditioner> <grid_size> <prefix> [binary flags...]" >&2
+    echo "       ./run.sh [--np N] [--omp T] [--gpus G] cahn_hilliard_* <grid_size> <prefix> --config <path> [binary flags...]" >&2
     exit 1
 fi
 

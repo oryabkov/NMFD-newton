@@ -2,12 +2,18 @@
 #define __FREE_ENERGY_H__
 
 #include "boundary.h"
+#include "physics_defaults.h"
 #include "kernels/free_energy.h"
 
 #include <memory>
+#include <string>
 #include <nmfd/detail/vector_wrap.h>
 #include <scfd/utils/profiling.h>
 #include <scfd/static_vec/vec.h>
+
+#ifdef NMFD_ENABLE_NLOHMANN
+#include <nlohmann/json.hpp>
+#endif
 
 namespace tests
 {
@@ -50,6 +56,49 @@ public: // Especially for SYCL
     };
 
 public:
+    struct params
+    {
+        scalar_type gamma = physics_defaults<scalar_type>::gamma;
+        typename PhobicEnergy::params_hierarchy potential;
+
+        params( const std::string & = "", const std::string & = "" )
+        {
+        }
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json( const nlohmann::json &j )
+        {
+            gamma = j.value( "gamma", gamma );
+            if ( j.contains( "potential" ) )
+                potential.from_json( j.at( "potential" ) );
+        }
+        nlohmann::json to_json() const
+        {
+            return { { "gamma", gamma }, { "potential", potential.to_json() } };
+        }
+#endif
+    };
+    using params_hierarchy = params;
+    struct utils
+    {
+        vector_space_ptr   vspace;
+        grid_step_type     step;
+        boundary_cond_type b_cond;
+        dist_ptr           dist;
+
+        utils() = default;
+        utils( vector_space_ptr vspace_, grid_step_type step_, boundary_cond_type b_cond_, dist_ptr dist_ )
+            : vspace( std::move( vspace_ ) ), step( step_ ), b_cond( b_cond_ ), dist( std::move( dist_ ) )
+        {
+        }
+    };
+    using utils_hierarchy = utils;
+
+    free_energy( const utils_hierarchy &utils, const params_hierarchy &prm = params_hierarchy() )
+        : free_energy( utils.vspace, utils.step, utils.b_cond, utils.dist,
+                       PhobicEnergy( typename PhobicEnergy::utils_hierarchy(), prm.potential ), prm.gamma )
+    {
+    }
+
     free_energy( vector_space_ptr vspace, grid_step_type step, boundary_cond_type b_cond, dist_ptr dist, PhobicEnergy phobic_en, scalar_type gamma )
         : vspace_( std::move( vspace ) ), range_( vspace_->get_size() ), step_( step ), b_cond_( b_cond ),
           dist_( std::move( dist ) ), phobic_en_( std::move( phobic_en ) ), gamma_( gamma ), density_( *vspace_ ), e0_( *vspace_ )

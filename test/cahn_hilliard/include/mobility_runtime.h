@@ -56,6 +56,12 @@ public:
             return j;
         }
 #endif
+        scalar_type get_D() const
+        {
+            if ( type == "parabolic" )
+                return parabolic.D;
+            return constant.D;
+        }
     };
     /// All children carry the same empty utils, so the widest one represents them.
     using utils_hierarchy = typename Constant::utils_hierarchy;

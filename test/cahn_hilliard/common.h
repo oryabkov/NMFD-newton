@@ -64,6 +64,8 @@ SCFD_GLOBAL_PROFILING(scfd::utils::system_timer_event)
 #include "include/coarsening.h"
 #include "include/error_monitor.h"
 #include "include/free_energy.h"
+#include "include/initial_condition.h"
+#include "include/initial_condition_runtime.h"
 #include "include/jacobi_op.h"
 #include "include/jacobi_pre.h"
 #include "include/kernels/mobility.h"

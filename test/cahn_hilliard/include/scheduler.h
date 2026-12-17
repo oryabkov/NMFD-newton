@@ -3,6 +3,11 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <string>
+
+#ifdef NMFD_ENABLE_NLOHMANN
+#include <nlohmann/json.hpp>
+#endif
 
 namespace tests
 {
@@ -15,7 +20,7 @@ public:
 
     scheduler() = delete;
 
-    scheduler( scalar_type dt_inf_initial, int success_threshold = 5 )
+    scheduler( scalar_type dt_inf_initial, int success_threshold = 10 )
         : dt_inf_( dt_inf_initial )
         , success_threshold_( std::max( 1, success_threshold ) )
     {
@@ -23,6 +28,42 @@ public:
         {
             throw std::invalid_argument( "scheduler: dt_inf_initial must be > 0" );
         }
+    }
+
+    struct params
+    {
+        scalar_type dt_inf             = scalar_type( 1.0 );
+        int         success_threshold  = 10;
+
+        params( const std::string & = "", const std::string & = "" )
+        {
+        }
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json( const nlohmann::json &j )
+        {
+            dt_inf            = j.value( "dt_inf", dt_inf );
+            success_threshold = j.value( "success_threshold", success_threshold );
+        }
+        nlohmann::json to_json() const
+        {
+            return { { "dt_inf", dt_inf }, { "success_threshold", success_threshold } };
+        }
+#endif
+    };
+    using params_hierarchy = params;
+    struct utils
+    {
+        utils() = default;
+        template <class BackendT, class VecSpacePtr>
+        utils( BackendT &, VecSpacePtr )
+        {
+        }
+    };
+    using utils_hierarchy = utils;
+
+    scheduler( const utils_hierarchy & = utils_hierarchy(), const params_hierarchy &prm = params_hierarchy() )
+        : scheduler( prm.dt_inf, prm.success_threshold )
+    {
     }
 
     scalar_type get_dt_inf() const noexcept

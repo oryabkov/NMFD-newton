@@ -2,42 +2,21 @@
 #define __BOUNDARY_H__
 
 #include <iostream>
+#include <stdexcept>
+#include <string>
+
 #include <scfd/utils/device_tag.h>
 #include <scfd/utils/scalar_traits.h>
 #include <scfd/static_vec/vec.h>
 
+#include "physics_defaults.h"
+
+#ifdef NMFD_ENABLE_NLOHMANN
+#include <nlohmann/json.hpp>
+#endif
+
 namespace tests
 {
-
-template <class IdxND, class Scalar, class TensorType, class VectorType>
-__DEVICE_TAG__ TensorType periodic_bc_vector(
-    const VectorType       &vector,
-    const IdxND            &idx,
-    int                     axis,
-    int                     N,
-    bool                    is_left
-)
-{
-    TensorType periodic_vals;
-    #pragma unroll
-    for ( int c = 0; c < TensorType::dim; ++c )
-    {
-        IdxND periodic_idx = idx;
-        if ( idx[axis] == 0 )
-        {
-            periodic_idx[axis] = is_left ? N - 1 : 1;
-        }
-
-        if ( idx[axis] == N - 1 )
-        {
-            periodic_idx[axis] = is_left ? N - 2 : 0;
-        }
-
-        periodic_vals[c] = vector.get_vec( periodic_idx )[c];
-    }
-
-    return periodic_vals;
-}
 
 template <class VectorSpace>
 class boundary_cond
@@ -66,7 +45,7 @@ public:
 
 public:
     boundary_cond( conditions left[dim][tensor_dim], conditions right[dim][tensor_dim] )
-        : gamma_( 0 ), cos_theta_( 0 )
+        : gamma_( physics_defaults<scalar_type>::gamma ), cos_theta_( physics_defaults<scalar_type>::cos_theta )
     {
         for ( int j = 0; j < dim; ++j )
         {
@@ -83,6 +62,114 @@ public:
     {
         gamma_ = gamma;
         cos_theta_ = cos_theta;
+    }
+
+    struct params
+    {
+        // -1 for dirichlet
+        // +1 for neumann
+        //  0 for periodic
+        //  2 for nonlinear
+        conditions left[dim][tensor_dim]  = { { -1, -1 }, { -1, -1 }, { -1, -1 } };
+        conditions right[dim][tensor_dim] = { { -1, -1 }, { -1, -1 }, { -1, -1 } };
+        scalar_type cos_theta = physics_defaults<scalar_type>::cos_theta;
+        scalar_type gamma      = physics_defaults<scalar_type>::gamma;
+
+        params( const std::string & = "", const std::string & = "" )
+        {
+        }
+        // Composition from the balancer output: the rank-local table slices the global one.
+        params( const conditions left_[dim][tensor_dim], const conditions right_[dim][tensor_dim], scalar_type gamma_in,
+                scalar_type cos_theta_in )
+        {
+            for ( int j = 0; j < dim; ++j )
+            {
+                for ( int jj = 0; jj < tensor_dim; ++jj )
+                {
+                    left[j][jj]  = left_[j][jj];
+                    right[j][jj] = right_[j][jj];
+                }
+            }
+            gamma     = gamma_in;
+            cos_theta = cos_theta_in;
+        }
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json( const nlohmann::json &j )
+        {
+            cos_theta = j.value( "cos_theta", cos_theta );
+            // Flat number tables, exactly as in the code: "left": [[0, 0], [0, 0], [1, 2]]
+            // — per axis, per tensor component.
+            if ( j.contains( "left" ) )
+            {
+                const nlohmann::json &l = j.at( "left" );
+                for ( int a = 0; a < dim; ++a )
+                    for ( int c = 0; c < tensor_dim; ++c )
+                        left[a][c] = l.at( a ).at( c ).get<int>();
+            }
+            if ( j.contains( "right" ) )
+            {
+                const nlohmann::json &r = j.at( "right" );
+                for ( int a = 0; a < dim; ++a )
+                    for ( int c = 0; c < tensor_dim; ++c )
+                        right[a][c] = r.at( a ).at( c ).get<int>();
+            }
+            // The balancer represents periodicity per axis, so a one-sided periodic wall
+            // cannot be expressed.
+            const char *axes[]  = { "x", "y", "z" };
+            const char *comps[] = { "psi", "phi" };
+            for ( int a = 0; a < dim; ++a )
+            {
+                for ( int c = 0; c < tensor_dim; ++c )
+                {
+                    if ( ( left[a][c] == 0 ) != ( right[a][c] == 0 ) )
+                        throw std::invalid_argument(
+                            std::string( "periodic boundary condition must be symmetric: axis " ) + axes[a] +
+                            ", component " + comps[c] );
+                }
+            }
+        }
+        nlohmann::json to_json() const
+        {
+            nlohmann::json left_json  = nlohmann::json::array();
+            nlohmann::json right_json = nlohmann::json::array();
+            for ( int a = 0; a < dim; ++a )
+            {
+                left_json.push_back( nlohmann::json::array() );
+                right_json.push_back( nlohmann::json::array() );
+                for ( int c = 0; c < tensor_dim; ++c )
+                {
+                    left_json[a].push_back( left[a][c] );
+                    right_json[a].push_back( right[a][c] );
+                }
+            }
+            return { { "left", left_json }, { "right", right_json }, { "cos_theta", cos_theta },
+                     { "gamma", gamma } };
+        }
+#endif
+    };
+    using params_hierarchy = params;
+    struct utils
+    {
+        utils() = default;
+        template <class BackendT, class VecSpacePtr>
+        utils( BackendT &, VecSpacePtr )
+        {
+        }
+    };
+    using utils_hierarchy = utils;
+
+    boundary_cond( const utils_hierarchy & = utils_hierarchy(), const params_hierarchy &prm = params_hierarchy() )
+    {
+        for ( int j = 0; j < dim; ++j )
+        {
+            for ( int jj = 0; jj < tensor_dim; ++jj )
+            {
+                left[j][jj]  = prm.left[j][jj];
+                right[j][jj] = prm.right[j][jj];
+            }
+        }
+        gamma_     = prm.gamma;
+        cos_theta_ = prm.cos_theta;
     }
 
     __DEVICE_TAG__ scalar_type compute_A( scalar_type h_j, scalar_type delta_val ) const

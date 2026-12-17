@@ -18,6 +18,10 @@ using phobic_energy = tests::potential_runtime<
     tests::double_well_potential<scalar>, tests::logarithmic_potential<scalar>, tests::zero_potential<scalar>>;
 using mobility_t = tests::mobility_runtime<tests::constant_mobility<scalar>, tests::parabolic_mobility<scalar>>;
 
+using droplet_ic_t  = tests::droplet_ic<vec_ops_t>;
+using random_ic_t   = tests::random_ic<vec_ops_t>;
+using initial_condition_runtime_t = tests::initial_condition_runtime<droplet_ic_t, random_ic_t>;
+
 using time_derivative_t = tests::time_derivative<vec_ops_t, tensor_t>;
 
 using free_energy_t = tests::free_energy<vec_ops_t, phobic_energy, dist_t>;
@@ -48,19 +52,6 @@ using cahn_hilliard_op_t = tests::cahn_hilliard_op<vec_ops_t, jacobi_op_t, log_t
 using newton_iteration_t = nmfd::solvers::newton_iteration<vec_ops_t, cahn_hilliard_op_t, linsolver_runtime_t>;
 using newton_solver_t = nmfd::solvers::nonlinear_solver<vec_ops_t, log_t, cahn_hilliard_op_t, newton_iteration_t>;
 
-/**************************************/
-// Default solver parameters
-/**************************************/
-constexpr scalar DEFAULT_D              = 1.0;
-constexpr scalar DEFAULT_GAMMA          = 1e-4;
-constexpr scalar DEFAULT_COS_THETA      = 0.5;
-constexpr scalar DEFAULT_DT_INF         = 1.0;
-constexpr int    DEFAULT_MAX_TIME_STEPS = 10;
-constexpr int    DEFAULT_MAX_RETRIES    = 10;
-constexpr scalar DEFAULT_TIME_TOL       = std::is_same<float, scalar>::value ? 5e-6f : 1e-10;
-
-/**************************************/
-
 int main( int argc, char *argv[] )
 {
     comm_platform_t comm( argc, argv );
@@ -73,8 +64,6 @@ int main( int argc, char *argv[] )
     CLI::App app{ "Cahn-Hilliard nonlinear contact-angle solver test" };
     app.get_formatter()->column_width( 42 );
 
-    std::string solver_type;
-    std::string preconditioner_type;
     int         grid_size   = 32;
     std::string output_dir  = ".";
     bool        save_coords = false;
@@ -82,20 +71,9 @@ int main( int argc, char *argv[] )
 
     std::string config_path;
 
-    scalar D              = DEFAULT_D;
-    scalar gamma          = DEFAULT_GAMMA;
-    scalar cos_theta      = DEFAULT_COS_THETA;
-    scalar dt_inf         = DEFAULT_DT_INF;
-    int    max_time_steps = DEFAULT_MAX_TIME_STEPS;
-    scalar time_tol       = DEFAULT_TIME_TOL;
+    int max_time_steps_cli = 0; // >0 overrides the config's time.max_steps (run control)
 
-    app.add_option( "solver", solver_type, "Solver type" )
-        ->required()
-        ->check( CLI::IsMember( std::vector<std::string>{ "jacobi", "gmres" } ) );
-    app.add_option( "preconditioner", preconditioner_type, "Preconditioner type (diagonal/Jacobi or multigrid)" )
-        ->required()
-        ->check( CLI::IsMember( std::vector<std::string>{ "diag", "mg" } ) );
-    app.add_option( "--config", config_path, "JSON solver config, e.g. configs/gmres_mg.json" )
+    app.add_option( "--config", config_path, "JSON config selecting the solver chain, e.g. configs/gmres_mg.json" )
         ->required()
         ->check( CLI::ExistingFile )
         ->capture_default_str();
@@ -113,12 +91,8 @@ int main( int argc, char *argv[] )
 
     app.add_flag( "--save-coords", save_coords, "Save numerical solutions to binary files" );
     app.add_flag( "--verbose", verbose, "Print per-iteration residuals and the profiler breakdown to the log" );
-    app.add_option( "--D", D, "Diffusion coefficient" )->capture_default_str();
-    app.add_option( "--gamma", gamma, "Squared length of transition regions" )->capture_default_str();
-    app.add_option( "--cos-theta", cos_theta, "Cos(equilibrium contact angle) for boundary condition" )->capture_default_str();
-    app.add_option( "--dt-inf", dt_inf, "1/dt for implicit time stepping" )->capture_default_str();
-    app.add_option( "--max-time-steps", max_time_steps, "Maximum number of time steps" )->capture_default_str();
-    app.add_option( "--time-tol", time_tol, "Time convergence tolerance" )->capture_default_str();
+    app.add_option( "--max-time-steps", max_time_steps_cli, "Run-control override of the config's time.max_steps" )
+        ->capture_default_str();
 
     try
     {
@@ -139,6 +113,15 @@ int main( int argc, char *argv[] )
     log.set_verbosity( verbose ? 1 : 0 );
 
     newton_solver_t::params_hierarchy newton_params;
+    jacobi_op_t::params_hierarchy                       jacobi_params;
+    cahn_hilliard_op_t::params_hierarchy                ch_params;
+    free_energy_t::params_hierarchy                     free_energy_params;
+    tests::boundary_cond<vec_ops_t>::params_hierarchy   global_bc_params;
+    initial_condition_runtime_t::params_hierarchy       ic_params;
+    tests::scheduler<scalar>::params_hierarchy           scheduler_params;
+    scalar time_tol    = std::is_same<float, scalar>::value ? scalar( 5e-6f ) : scalar( 1e-10 );
+    int    max_steps   = 10;
+    int    max_retries = 10;
     {
         std::ifstream cfg_file( config_path );
         if ( !cfg_file )
@@ -148,41 +131,40 @@ int main( int argc, char *argv[] )
         }
         try
         {
-            const nlohmann::json cfg = nlohmann::json::parse( cfg_file );
+            const nlohmann::json cfg = nlohmann::json::parse( cfg_file, nullptr, true, /*ignore_comments=*/true );
             newton_params.from_json( cfg.at( "solver" ) );
+            if ( !cfg.contains( "problem" ) )
+                throw std::runtime_error( "missing required 'problem' section" );
+            const nlohmann::json &problem = cfg.at( "problem" );
+
+            const nlohmann::json &physics = problem.at( "physics" );
+            jacobi_params.from_json( physics );
+            ch_params.from_json( physics );
+            free_energy_params.from_json( physics );
+
+            global_bc_params.from_json( problem.at( "boundary_conditions" ) );
+            global_bc_params.gamma = jacobi_params.gamma;
+
+            ic_params.from_json( problem.at( "initial_condition" ) );
+
+            const nlohmann::json &time = problem.at( "time" );
+            scheduler_params.from_json( time );
+            max_steps   = time.value( "max_steps", max_steps );
+            max_retries = time.value( "max_retries", max_retries );
+            time_tol    = time.value( "tol", time_tol );
         }
         catch ( const std::exception &e )
         {
-            log.error_f( "failed to read the solver config '%s': %s", config_path.c_str(), e.what() );
+            log.error_f( "failed to read the config '%s': %s", config_path.c_str(), e.what() );
             return 1;
         }
     }
 
-    // The positional arguments override the JSON "type" fields: one config covers all four
-    // chains; the selected child inherits the shared monitor and preconditioner subtrees.
-    auto &lin_solver_params = newton_params.iteration_operator.lin_solver;
-    if ( solver_type == "gmres" && lin_solver_params.type == "jacobi" )
-    {
-        lin_solver_params.gmres.monitor        = lin_solver_params.jacobi.monitor;
-        lin_solver_params.gmres.preconditioner = lin_solver_params.jacobi.preconditioner;
-    }
-    else if ( solver_type == "jacobi" && lin_solver_params.type == "gmres" )
-    {
-        lin_solver_params.jacobi.monitor        = lin_solver_params.gmres.monitor;
-        lin_solver_params.jacobi.preconditioner = lin_solver_params.gmres.preconditioner;
-    }
-    lin_solver_params.type = solver_type;
-    if ( solver_type == "gmres" )
-        lin_solver_params.gmres.preconditioner.type = preconditioner_type;
-    else
-        lin_solver_params.jacobi.preconditioner.type = preconditioner_type;
-
-    // Boundary conditions of the WHOLE computational domain:
-    //   x,y periodic on both components; z is Neumann(+1) for psi both sides,
-    //   nonlinear contact-angle(2) on left / Neumann(+1) on right for phi.
-    //   -1 = dirichlet (value 0), +1 = neumann (derivative 0), 0 = periodic (reads opposite side), 2 = nonlinear.
-    int global_left_bc[3][2]  = { { 0, 0 }, { 0, 0 }, { +1, 2 } };
-    int global_right_bc[3][2] = { { 0, 0 }, { 0, 0 }, { +1, +1 } };
+    const scalar gamma          = jacobi_params.gamma;
+    const scalar D              = jacobi_params.mobility.get_D();
+    const scalar cos_theta      = global_bc_params.cos_theta;
+    const scalar dt_inf         = scheduler_params.dt_inf;
+    const int    max_time_steps = ( max_time_steps_cli > 0 ) ? max_time_steps_cli : max_steps;
 
     // Write configuration header to log
     log.info( "========================================" );
@@ -206,12 +188,15 @@ int main( int argc, char *argv[] )
     log.info_f( "  max_time_steps:%d", max_time_steps );
     log.info_f( "  time_tol:      %e", static_cast<double>( time_tol ) );
     log.info( "" );
-    log.info( "Solver chain (config defaults, overridden by the positional arguments):" );
-    log.info( "  Chain:         " + solver_type + " + " + preconditioner_type );
+    const auto &lin_solver_params = newton_params.iteration_operator.lin_solver;
+    log.info( "Solver chain (selected by the config):" );
+    log.info( "  Chain:         " + lin_solver_params.type + " + " +
+              ( lin_solver_params.type == "gmres" ? lin_solver_params.gmres.preconditioner.type
+                                                   : lin_solver_params.jacobi.preconditioner.type ) );
     log.info( "  Config:        " + config_path );
     log.info( newton_params.to_json().dump( 2 ) );
     log.info( "  Adaptive dt:   yes (rollback + retry, dt_inf*=2 on fail, dt_inf/=2 after streak)" );
-    log.info_f( "  Retry cap:     %d attempts per step", DEFAULT_MAX_RETRIES + 1 );
+    log.info_f( "  Retry cap:     %d attempts per step", max_retries + 1 );
     log.info( "" );
     log.info( "Boundary conditions table (cell = (left,right)):" );
     log.info_f( "  %10s %14s %14s %14s", "", "x", "y", "z" );
@@ -219,11 +204,19 @@ int main( int argc, char *argv[] )
     {
         const char *row_label = ( c == 0 ) ? "psi" : "phi";
         char        cell_x[32], cell_y[32], cell_z[32];
-        std::snprintf( cell_x, sizeof( cell_x ), "(%d,%d)", global_left_bc[0][c], global_right_bc[0][c] );
-        std::snprintf( cell_y, sizeof( cell_y ), "(%d,%d)", global_left_bc[1][c], global_right_bc[1][c] );
-        std::snprintf( cell_z, sizeof( cell_z ), "(%d,%d)", global_left_bc[2][c], global_right_bc[2][c] );
+        std::snprintf( cell_x, sizeof( cell_x ), "(%d,%d)", global_bc_params.left[0][c], global_bc_params.right[0][c] );
+        std::snprintf( cell_y, sizeof( cell_y ), "(%d,%d)", global_bc_params.left[1][c], global_bc_params.right[1][c] );
+        std::snprintf( cell_z, sizeof( cell_z ), "(%d,%d)", global_bc_params.left[2][c], global_bc_params.right[2][c] );
         log.info_f( "  %10s %14s %14s %14s", row_label, cell_x, cell_y, cell_z );
     }
+    log.info( "" );
+    log.info( "Problem params (from the config):" );
+    log.info( "  physics (jacobi/ch params):" );
+    log.info( jacobi_params.to_json().dump( 2 ) );
+    log.info( "  boundary conditions:" );
+    log.info( global_bc_params.to_json().dump( 2 ) );
+    log.info( "  initial condition:" );
+    log.info( ic_params.to_json().dump( 2 ) );
     log.info( "" );
     log.info( "Output:" );
     log.info_f( "  Directory:     %s", output_dir.c_str() );
@@ -255,8 +248,8 @@ int main( int argc, char *argv[] )
     try
     {
         bal.balance(
-            dom_sz, comm_world.num_procs, comm_world.myid, global_left_bc, global_right_bc, proc_rects,
-            my_own_glob_rect, left_bc, right_bc, periodic_flags );
+            dom_sz, comm_world.num_procs, comm_world.myid, global_bc_params.left, global_bc_params.right,
+            proc_rects, my_own_glob_rect, left_bc, right_bc, periodic_flags );
     }
     catch ( const std::exception &e )
     {
@@ -270,7 +263,8 @@ int main( int argc, char *argv[] )
     rect_t my_own_loc_rect = rect_t( idx_nd_type::make_zero(), my_own_glob_rect.calc_size() );
     auto   range           = my_own_loc_rect.calc_size();
 
-    auto cond = tests::boundary_cond<vec_ops_t>( left_bc, right_bc, gamma, cos_theta );
+    tests::boundary_cond<vec_ops_t>::params_hierarchy cond_params( left_bc, right_bc, gamma, cos_theta );
+    auto cond = tests::boundary_cond<vec_ops_t>( tests::boundary_cond<vec_ops_t>::utils_hierarchy(), cond_params );
 
     // Distributor initialization: fills interior-interface halos and wraps the physical periodic
     // walls; halos at dirichlet walls are filled but ignored by the kernel.
@@ -287,66 +281,47 @@ int main( int argc, char *argv[] )
     vspace->init_vector( rhs );
     vspace->assign_scalar( 0.0, rhs );
 
-    // Initialize solution with a droplet block
+    // Initialize the solution from the selected initial condition.
     {
-        vector_view_t solution_view( solution, false );
-
-        scalar d = 1.0 / 4.0;
-        for ( int i = 0; i < range[0]; i++ )
+        initial_condition_runtime_t::utils_hierarchy ic_utils;
+        ic_utils.step = step;
+        for ( int a = 0; a < dim; ++a )
         {
-            for ( int j = 0; j < range[1]; j++ )
-            {
-                for ( int k = 0; k < range[2]; k++ )
-                {
-                    scalar x = step[0] * ( 0.5 + i + my_own_glob_rect.i1[0] );
-                    scalar y = step[1] * ( 0.5 + j + my_own_glob_rect.i1[1] );
-                    scalar z = step[2] * ( 0.5 + k + my_own_glob_rect.i1[2] );
-
-                    solution_view( i, j, k, 0 ) = 0.0;
-
-                    if ( x > 0.5 - d && x < 0.5 + d && y > 0.5 - d && y < 0.5 + d && z < 2 * d )
-                    {
-                        solution_view( i, j, k, 1 ) = 0.9;
-                    }
-                    else
-                    {
-                        solution_view( i, j, k, 1 ) = -0.9;
-                    }
-                }
-            }
+            ic_utils.range[a]  = static_cast<int>( range[a] );
+            ic_utils.offset[a] = static_cast<int>( my_own_glob_rect.i1[a] );
         }
-
-        solution_view.release();
+        initial_condition_runtime_t initial_condition( ic_utils, ic_params );
+        initial_condition.fill( solution );
     }
 
-    auto time_derivative = std::make_shared<time_derivative_t>( vspace );
+    auto time_derivative = std::make_shared<time_derivative_t>(
+        time_derivative_t::utils_hierarchy( vspace ), time_derivative_t::params_hierarchy() );
     time_derivative->set_dt_inf( dt_inf );
     time_derivative->set_previous_state( solution );
 
-    tests::scheduler<scalar> dt_scheduler( dt_inf, /*success_threshold=*/10 );
+    tests::scheduler<scalar> dt_scheduler( tests::scheduler<scalar>::utils_hierarchy(), scheduler_params );
 
     // Time-dependent operators (used for solving the time-dependent equation)
-    auto cahn_hilliard_jacobi_op =
-        std::make_shared<jacobi_op_t>( vspace, step, cond, op_dist, part, periodic_flags, dist, time_derivative );
-    auto cahn_hilliard_op        = std::make_shared<cahn_hilliard_op_t>(
-        vspace, step, cond, op_dist, rhs, cahn_hilliard_jacobi_op, time_derivative );
-
-    mobility_t::params_hierarchy mobility_params;
-    mobility_params.constant.D = D;
-    mobility_t mobility( mobility_t::utils_hierarchy(), mobility_params );
-    cahn_hilliard_op->set_mobility( mobility );
-    cahn_hilliard_op->set_gamma( gamma );
+    auto cahn_hilliard_jacobi_op = std::make_shared<jacobi_op_t>(
+        jacobi_op_t::utils_hierarchy( vspace, step, cond, op_dist, part, periodic_flags, dist, time_derivative ),
+        jacobi_params );
+    auto cahn_hilliard_op = std::make_shared<cahn_hilliard_op_t>(
+        cahn_hilliard_op_t::utils_hierarchy( vspace, step, cond, op_dist, rhs, cahn_hilliard_jacobi_op, time_derivative ),
+        ch_params );
 
     // Stationary operators (used for checking time convergence to stationary solution)
-    auto time_derivative_stationary         = std::make_shared<time_derivative_t>( vspace );
-    auto cahn_hilliard_jacobi_op_stationary =
-        std::make_shared<jacobi_op_t>( vspace, step, cond, op_dist, part, periodic_flags, dist );
+    auto time_derivative_stationary         = std::make_shared<time_derivative_t>(
+        time_derivative_t::utils_hierarchy( vspace ), time_derivative_t::params_hierarchy() );
+    auto cahn_hilliard_jacobi_op_stationary = std::make_shared<jacobi_op_t>(
+        jacobi_op_t::utils_hierarchy( vspace, step, cond, op_dist, part, periodic_flags, dist,
+                                      time_derivative_stationary ),
+        jacobi_params );
     auto cahn_hilliard_op_stationary        = std::make_shared<cahn_hilliard_op_t>(
-        vspace, step, cond, op_dist, rhs, cahn_hilliard_jacobi_op_stationary, time_derivative_stationary );
-    cahn_hilliard_op_stationary->set_mobility( mobility );
-    cahn_hilliard_op_stationary->set_gamma( gamma );
+        cahn_hilliard_op_t::utils_hierarchy( vspace, step, cond, op_dist, rhs, cahn_hilliard_jacobi_op_stationary,
+                                             time_derivative_stationary ),
+        ch_params );
 
-    free_energy_t free_energy_calc( vspace, step, cond, op_dist, phobic_energy{}, cahn_hilliard_jacobi_op->get_gamma() );
+    free_energy_t free_energy_calc( free_energy_t::utils_hierarchy( vspace, step, cond, op_dist ), free_energy_params );
 
     // Verify that F_stationary(initial) norm
     vector_t F_init;
@@ -423,7 +398,7 @@ int main( int argc, char *argv[] )
         scalar       accepted_dt_inf      = scalar( 0 );
         unsigned int accepted_newton_iters = 0;
         int          attempt_idx          = 0;
-        for ( attempt_idx = 1; attempt_idx <= DEFAULT_MAX_RETRIES + 1; ++attempt_idx )
+        for ( attempt_idx = 1; attempt_idx <= max_retries + 1; ++attempt_idx )
         {
             const scalar current_dt_inf = dt_scheduler.get_dt_inf();
             time_derivative->set_dt_inf( current_dt_inf );
@@ -451,7 +426,7 @@ int main( int argc, char *argv[] )
 
         if ( !step_accepted )
         {
-            log.error_f( "Failed to take time step after %d attempts. Aborting.", DEFAULT_MAX_RETRIES + 1 );
+            log.error_f( "Failed to take time step after %d attempts. Aborting.", max_retries + 1 );
             break;
         }
 

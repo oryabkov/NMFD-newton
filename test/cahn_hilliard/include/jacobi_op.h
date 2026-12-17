@@ -2,13 +2,19 @@
 #define __JACOBI_OP_H__
 
 #include "boundary.h" // for boundary conditions
+#include "physics_defaults.h"
 #include "kernels/jacobi_op.h"
 #include "kernels/mobility.h"
 
 #include <memory>
+#include <string>
 #include <scfd/static_vec/vec.h>
 #include <nmfd/detail/vector_wrap.h>
 #include <scfd/utils/profiling.h>
+
+#ifdef NMFD_ENABLE_NLOHMANN
+#include <nlohmann/json.hpp>
+#endif
 
 namespace tests
 {
@@ -67,6 +73,7 @@ public:
           lin_vector_wrap_( *vspace_ ), phobic_en_(), dist_( std::move(dist) ), time_derivative_( std::move( time_derivative ) ),
           part_( std::move( part ) ), periodic_flags_( periodic_flags ), mg_dist_( std::move( mg_dist ) )
     {
+        params_.gamma = physics_defaults<scalar_type>::gamma;
         vspace_->assign_scalar( 0.0, *lin_vector_wrap_ );
     }
 
@@ -95,6 +102,67 @@ public:
     {
     }
 
+    struct params
+    {
+        scalar_type gamma = physics_defaults<scalar_type>::gamma;
+        typename Mobility::params_hierarchy   mobility;
+        typename PhobicEnergy::params_hierarchy potential;
+
+        params( const std::string & = "", const std::string & = "" )
+        {
+        }
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json( const nlohmann::json &j )
+        {
+            gamma = j.value( "gamma", gamma );
+            if ( j.contains( "mobility" ) )
+                mobility.from_json( j.at( "mobility" ) );
+            if ( j.contains( "potential" ) )
+                potential.from_json( j.at( "potential" ) );
+        }
+        nlohmann::json to_json() const
+        {
+            return { { "gamma", gamma }, { "mobility", mobility.to_json() }, { "potential", potential.to_json() } };
+        }
+#endif
+    };
+    using params_hierarchy = params;
+    struct utils
+    {
+        vector_space_ptr    vspace;
+        grid_step_type       step;
+        boundary_cond_type   b_cond;
+        dist_ptr             dist;
+        part_type            part;
+        bool_vec_t           periodic_flags;
+        dist_ptr             mg_dist;
+        time_derivative_ptr  time_derivative;
+
+        utils() = default;
+        utils( vector_space_ptr vspace_, grid_step_type step_, boundary_cond_type b_cond_, dist_ptr dist_,
+               part_type part_, bool_vec_t periodic_flags_, dist_ptr mg_dist_, time_derivative_ptr time_derivative_ )
+            : vspace( std::move( vspace_ ) ), step( step_ ), b_cond( b_cond_ ), dist( std::move( dist_ ) ),
+              part( std::move( part_ ) ), periodic_flags( periodic_flags_ ), mg_dist( std::move( mg_dist_ ) ),
+              time_derivative( std::move( time_derivative_ ) )
+        {
+        }
+    };
+    using utils_hierarchy = utils;
+
+    jacobi_op( const utils_hierarchy &utils, const params_hierarchy &prm = params_hierarchy() )
+        : jacobi_op( utils.vspace, utils.step, utils.b_cond, utils.dist, utils.part, utils.periodic_flags,
+                     utils.mg_dist, utils.time_derivative )
+    {
+        mobility_  = Mobility( typename Mobility::utils_hierarchy(), prm.mobility );
+        phobic_en_ = PhobicEnergy( typename PhobicEnergy::utils_hierarchy(), prm.potential );
+        params_    = prm;
+    }
+
+    const params_hierarchy &get_params() const noexcept
+    {
+        return params_;
+    }
+
     const vector_space_ptr &get_space() const noexcept
     {
         return vspace_;
@@ -114,7 +182,7 @@ public:
     }
     scalar_type get_gamma() const noexcept
     {
-        return gamma_;
+        return params_.gamma;
     }
     Mobility get_mobility() const noexcept
     {
@@ -130,14 +198,13 @@ public:
     {
         mobility_ = mobility;
     }
-
     void set_potential( const PhobicEnergy &potential )
     {
         phobic_en_ = potential;
     }
     void set_gamma( scalar_type gamma )
     {
-        gamma_ = gamma;
+        params_.gamma = gamma;
     }
 
     void set_distributor( dist_ptr dist )
@@ -212,7 +279,7 @@ public:
                     phobic_en_,
                     mobility_,
                     time_derivative_->get_dt_inf(),
-                    gamma_
+                    params_.gamma
                 },
                 range_
             );
@@ -229,9 +296,8 @@ private:
     vector_wrap_t       lin_vector_wrap_;
     PhobicEnergy        phobic_en_;
     Mobility            mobility_;
+    params_hierarchy    params_;
     time_derivative_ptr time_derivative_;
-
-    scalar_type gamma_ = scalar_type( 1 );
 
     dist_ptr dist_;
     part_type part_;

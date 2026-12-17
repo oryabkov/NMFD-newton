@@ -7,14 +7,14 @@
 #include <scfd/utils/device_tag.h>
 #include <scfd/utils/scalar_traits.h>
 
+#include "../physics_defaults.h"
+
 #ifdef NMFD_ENABLE_NLOHMANN
 #include <nlohmann/json.hpp>
 #endif
 
-
 namespace tests
 {
-
 
 template <class Scalar>
 class constant_mobility
@@ -24,7 +24,7 @@ public:
 
     struct params
     {
-        Scalar D = Scalar( 1.0 );
+        Scalar D = physics_defaults<scalar_type>::D;
 
         params( const std::string & = "", const std::string & = "" )
         {
@@ -81,8 +81,8 @@ public:
 
     struct params
     {
-        Scalar D      = Scalar( 1.0 );
-        Scalar offset = Scalar( 0.5 );
+        Scalar D      = physics_defaults<scalar_type>::D;
+        Scalar offset = physics_defaults<scalar_type>::parabolic_offset;
 
         params( const std::string & = "", const std::string & = "" )
         {

@@ -2,6 +2,7 @@
 #define __CAHN_HILLIARD_OP_H__
 
 #include "boundary.h" // for boundary conditions
+#include "physics_defaults.h"
 #include "kernels/cahn_hilliard_op.h"
 #include "kernels/jacobi_op.h"
 #include "kernels/mobility.h"
@@ -9,8 +10,13 @@
 #include "time_derivative.h"
 
 #include <memory>
+#include <string>
 #include <scfd/static_vec/vec.h>
 #include <scfd/utils/profiling.h>
+
+#ifdef NMFD_ENABLE_NLOHMANN
+#include <nlohmann/json.hpp>
+#endif
 
 namespace tests
 {
@@ -69,6 +75,7 @@ public:
         : vspace_( std::move( vspace ) ), range_( vspace_->get_size() ), rhs_( std::move( rhs ) ), step_( step ), b_cond_( b_cond ), dist_( std::move( dist ) ), jacobi_op_( std::move( jacobi_op ) ),
           phobic_en_(), time_derivative_( std::move( time_derivative ) )
     {
+        params_.gamma = physics_defaults<scalar_type>::gamma;
     }
 
     cahn_hilliard_op( idx_nd_type range, grid_step_type step, boundary_cond_type b_cond, dist_ptr dist, vector_type rhs, jacobi_operator_ptr jacobi_op )
@@ -116,6 +123,61 @@ public:
     )
         : cahn_hilliard_op( vspace.get_size(), step, b_cond, std::move( dist ), std::move( rhs ), jacobi_op, time_derivative )
     {
+    }
+
+    struct params
+    {
+        scalar_type gamma = physics_defaults<scalar_type>::gamma;
+        typename Mobility::params_hierarchy    mobility;
+        typename PhobicEnergy::params_hierarchy potential;
+
+        params( const std::string & = "", const std::string & = "" )
+        {
+        }
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json( const nlohmann::json &j )
+        {
+            gamma = j.value( "gamma", gamma );
+            if ( j.contains( "mobility" ) )
+                mobility.from_json( j.at( "mobility" ) );
+            if ( j.contains( "potential" ) )
+                potential.from_json( j.at( "potential" ) );
+        }
+        nlohmann::json to_json() const
+        {
+            return { { "gamma", gamma }, { "mobility", mobility.to_json() }, { "potential", potential.to_json() } };
+        }
+#endif
+    };
+    using params_hierarchy = params;
+    struct utils
+    {
+        vector_space_ptr    vspace;
+        grid_step_type      step;
+        boundary_cond_type  b_cond;
+        dist_ptr            dist;
+        vector_type         rhs;
+        jacobi_operator_ptr jacobi_op;
+        time_derivative_ptr time_derivative;
+
+        utils() = default;
+        utils( vector_space_ptr vspace_, grid_step_type step_, boundary_cond_type b_cond_, dist_ptr dist_,
+               vector_type rhs_, jacobi_operator_ptr jacobi_op_, time_derivative_ptr time_derivative_ )
+            : vspace( std::move( vspace_ ) ), step( step_ ), b_cond( b_cond_ ), dist( std::move( dist_ ) ),
+              rhs( std::move( rhs_ ) ), jacobi_op( std::move( jacobi_op_ ) ),
+              time_derivative( std::move( time_derivative_ ) )
+        {
+        }
+    };
+    using utils_hierarchy = utils;
+
+    cahn_hilliard_op( const utils_hierarchy &utils, const params_hierarchy &prm = params_hierarchy() )
+        : cahn_hilliard_op( utils.vspace, utils.step, utils.b_cond, utils.dist, utils.rhs, utils.jacobi_op,
+                            utils.time_derivative )
+    {
+        mobility_  = Mobility( typename Mobility::utils_hierarchy(), prm.mobility );
+        phobic_en_ = PhobicEnergy( typename PhobicEnergy::utils_hierarchy(), prm.potential );
+        params_    = prm;
     }
 
     const vector_space_ptr &get_space() const noexcept
@@ -178,7 +240,7 @@ public:
                     mobility_,
                     time_derivative_->get_previous_state(),
                     time_derivative_->get_dt_inf(),
-                    gamma_
+                    params_.gamma
                 },
                 range_
             );
@@ -197,7 +259,7 @@ public:
 
     scalar_type get_gamma() const noexcept
     {
-        return gamma_;
+        return params_.gamma;
     }
     Mobility get_mobility() const noexcept
     {
@@ -207,23 +269,6 @@ public:
     PhobicEnergy get_potential() const noexcept
     {
         return phobic_en_;
-    }
-
-    void set_mobility( const Mobility &mobility )
-    {
-        mobility_ = mobility;
-        jacobi_op_->set_mobility( mobility );
-    }
-
-    void set_potential( const PhobicEnergy &potential )
-    {
-        phobic_en_ = potential;
-        jacobi_op_->set_potential( potential );
-    }
-    void set_gamma( scalar_type gamma )
-    {
-        gamma_ = gamma;
-        jacobi_op_->set_gamma( gamma );
     }
 
 private:
@@ -236,9 +281,8 @@ private:
     jacobi_operator_ptr jacobi_op_;
     PhobicEnergy        phobic_en_;
     Mobility            mobility_;
+    params_hierarchy    params_;
     time_derivative_ptr time_derivative_;
-
-    scalar_type gamma_ = scalar_type( 1 );
 
     dist_ptr dist_;
 };

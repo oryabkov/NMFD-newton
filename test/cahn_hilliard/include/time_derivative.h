@@ -3,9 +3,14 @@
 
 #include <cmath>
 #include <memory>
+#include <string>
 #include <scfd/utils/device_tag.h>
 #include <scfd/static_vec/vec.h>
 #include <nmfd/detail/vector_wrap.h>
+
+#ifdef NMFD_ENABLE_NLOHMANN
+#include <nlohmann/json.hpp>
+#endif
 
 #ifndef M_PI
 #    define M_PI 3.14159265358979323846
@@ -37,6 +42,41 @@ public:
     }
 
     time_derivative( idx_nd_type range ) : time_derivative( std::make_shared<vector_space_type>( range ) )
+    {
+    }
+
+    struct params
+    {
+        params( const std::string & = "", const std::string & = "" )
+        {
+        }
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json( const nlohmann::json & )
+        {
+        }
+        nlohmann::json to_json() const
+        {
+            return nlohmann::json::object();
+        }
+#endif
+    };
+    using params_hierarchy = params;
+    struct utils
+    {
+        vector_space_ptr vspace;
+        explicit utils( vector_space_ptr vec_space ) : vspace( std::move( vec_space ) )
+        {
+        }
+
+        template <class BackendT>
+        utils( BackendT &, vector_space_ptr vec_space ) : vspace( std::move( vec_space ) )
+        {
+        }
+    };
+    using utils_hierarchy = utils;
+
+    time_derivative( const utils_hierarchy &utils, const params_hierarchy & = params_hierarchy() )
+        : time_derivative( utils.vspace )
     {
     }
 

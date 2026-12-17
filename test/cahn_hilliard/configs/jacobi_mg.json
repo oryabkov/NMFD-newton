@@ -1,0 +1,46 @@
+{
+  "solver": {
+    "iteration_operator": {
+      "lin_solver": {
+        "type": "jacobi",
+        "monitor": { "rel_tol": 1e-10, "max_iters_num": 100 },
+        "preconditioner": {
+          "type": "mg",
+          "max_levels": 25,
+          "cycle_type": 1,
+          "num_sweeps_pre": 4,
+          "num_sweeps_post": 4,
+          "direct_coarse": false,
+          "smoother": { "alpha_min": 0.05, "alpha_max": 1.5 },
+          "coarse_solver": {},
+          "coarsening": {}
+        }
+      }
+    },
+    "convergence_strategy": { "abs_tol": 1e-10, "max_iters_num": 10, "relax_tolerance_factor": 1.0 }
+  },
+  "problem": {
+    "physics": {
+      "gamma": 1e-4,
+      "potential": { "type": "double_well" },
+      "mobility": { "type": "constant", "D": 1.0 }
+    },
+    "boundary_conditions": {
+      // Flat number tables, as in the code: per axis, per tensor component (psi, phi).
+      "left": [[0, 0], [0, 0], [1, 2]],
+      "right": [[0, 0], [0, 0], [1, 1]],
+      "cos_theta": 0.5
+    },
+    "initial_condition": {
+      "type": "droplet",
+      "droplet": { "half_size": 0.25, "height": 0.5, "value": 0.9, "background": -0.9 }
+    },
+    "time": {
+      "dt_inf": 1.0,
+      "max_steps": 10,
+      "tol": 1e-10,
+      "max_retries": 10,
+      "success_threshold": 10
+    }
+  }
+}

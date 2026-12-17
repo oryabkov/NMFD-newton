@@ -1,0 +1,41 @@
+{
+  "solver": {
+    "iteration_operator": {
+      "lin_solver": {
+        "type": "gmres",
+        "basis_size": 25,
+        "batch_size": 1,
+        "preconditioner_side": "L",
+        "reorthogonalization": true,
+        "do_restart_on_false_ritz_convergence": true,
+        "monitor": { "rel_tol": 1e-10, "max_iters_num": 100 },
+        "preconditioner": { "type": "diag" }
+      }
+    },
+    "convergence_strategy": { "abs_tol": 1e-10, "max_iters_num": 10, "relax_tolerance_factor": 1.0 }
+  },
+  "problem": {
+    "physics": {
+      "gamma": 1e-4,
+      "potential": { "type": "double_well" },
+      "mobility": { "type": "constant", "D": 1.0 }
+    },
+    "boundary_conditions": {
+      // Flat number tables, as in the code: per axis, per tensor component (psi, phi).
+      "left": [[0, 0], [0, 0], [1, 2]],
+      "right": [[0, 0], [0, 0], [1, 1]],
+      "cos_theta": 0.5
+    },
+    "initial_condition": {
+      "type": "droplet",
+      "droplet": { "half_size": 0.25, "height": 0.5, "value": 0.9, "background": -0.9 }
+    },
+    "time": {
+      "dt_inf": 1.0,
+      "max_steps": 10,
+      "tol": 1e-10,
+      "max_retries": 10,
+      "success_threshold": 10
+    }
+  }
+}

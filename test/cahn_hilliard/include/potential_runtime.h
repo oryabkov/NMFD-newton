@@ -63,7 +63,6 @@ public:
         }
 #endif
     };
-    /// All children carry the same empty utils, so the widest one represents them.
     using utils_hierarchy = typename DoubleWell::utils_hierarchy;
 
     potential_runtime(
