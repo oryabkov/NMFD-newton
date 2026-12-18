@@ -76,6 +76,21 @@ public:
         return success_streak_;
     }
 
+    int get_success_threshold() const noexcept
+    {
+        return success_threshold_;
+    }
+
+    void restore_state( scalar_type dt_inf, int success_streak )
+    {
+        if ( !( dt_inf > scalar_type( 0 ) ) )
+            throw std::invalid_argument( "scheduler: dt_inf must be > 0" );
+        if ( success_streak < 0 || success_streak >= success_threshold_ )
+            throw std::invalid_argument( "scheduler: success_streak out of range" );
+        dt_inf_         = dt_inf;
+        success_streak_ = success_streak;
+    }
+
     void step( bool successful ) noexcept
     {
         if ( successful )

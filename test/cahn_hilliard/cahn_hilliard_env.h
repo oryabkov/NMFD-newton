@@ -18,18 +18,34 @@
 #include "include/domain.h"
 #include "include/domain_distributor.h"
 #include "include/domain_layout.h"
+#include "include/output_config.h"
+#include "include/output_io_common.h"
+#include "include/paraview_output.h"
+#include "include/restart_io.h"
 
 namespace tests
 {
 
 struct cahn_hilliard_run_options
 {
-    int         grid_size               = 32;
-    std::string output_dir              = ".";
+    std::string output_dir  = ".";
     std::string config_path;
-    bool        save_coords             = false;
-    bool        verbose                 = false;
-    int         max_time_steps_override = 0;
+    bool        verbose     = false;
+
+#ifdef NMFD_ENABLE_NLOHMANN
+    void from_json( const nlohmann::json &config )
+    {
+        if ( !config.contains( "run" ) )
+            return;
+        const nlohmann::json &run = config.at( "run" );
+        if ( !run.is_object() )
+            throw std::runtime_error( "run section must be an object" );
+        output_dir = run.value( "output_dir", output_dir );
+        verbose    = run.value( "verbose", verbose );
+        if ( output_dir.empty() )
+            throw std::runtime_error( "run.output_dir must not be empty" );
+    }
+#endif
 };
 
 class cahn_hilliard_env
@@ -61,8 +77,6 @@ public:
     template <class T>
     using binary_file_type = ::binary_file_t<T>;
 
-    using writer_type = tests::solution_writer<vector_space_type, part_type, binary_file_type>;
-
     using phobic_energy = tests::potential_runtime<
         tests::double_well_potential<scalar_type>,
         tests::logarithmic_potential<scalar_type>,
@@ -75,6 +89,7 @@ public:
     using domain_type        = tests::domain<vector_space_type>;
     using domain_params_type = typename domain_type::params_hierarchy;
     using domain_layout_type = tests::domain_layout<vector_space_type, part_type>;
+    using paraview_output_type = tests::paraview_output<vector_space_type, domain_layout_type, part_type, binary_file_type>;
 
     using droplet_ic_type       = tests::droplet_ic<vector_space_type>;
     using random_ic_type        = tests::random_ic<vector_space_type>;
@@ -132,12 +147,11 @@ public:
 
         nlohmann::json run = {
             { "config_source", run_.config_path },
-            { "grid_size", run_.grid_size },
             { "output_dir", run_.output_dir },
-            { "save_coords", run_.save_coords },
             { "verbose", run_.verbose },
             { "max_time_steps", max_time_steps_ }
         };
+        const nlohmann::json output = output_options_.to_json();
 
         nlohmann::json meta;
         meta["scalar_type"] = scalar_label_;
@@ -162,12 +176,16 @@ public:
 
         return { { "solver", newton_params_.to_json() },
                  { "problem", problem },
+                 { "output", output },
                  { "run", run },
                  { "meta", meta } };
     }
 
     void save_config() const
     {
+        if ( comm_world_.myid == 0 )
+            output_io_detail::create_directories( run_.output_dir );
+        output_io_detail::barrier( comm_world_ );
         if ( comm_world_.myid != 0 )
             return;
 
@@ -200,38 +218,43 @@ public:
                          static_cast<double>( sum_phi * dV ) );
         };
 
-        // Log initial free energy (step 0)
+        if ( completed_steps_ > 0 )
+            log_.info_f(
+                "Resuming from completed step %lld (dt_inf=%e, success_streak=%d)",
+                static_cast<long long>( completed_steps_ ), static_cast<double>( scheduler_->get_dt_inf() ),
+                scheduler_->get_success_streak()
+            );
+
+        // Log free energy at the current state (step 0 for a fresh run, loaded step for a restart)
         auto energies_init = free_energy_->compute( solution_ );
         log_.info_f( "  Phobic energy: %e", static_cast<double>( energies_init.phobic ) );
         log_.info_f( "  Philic energy: %e", static_cast<double>( energies_init.philic ) );
 
-        // Save initial approximation (index 0) if requested
-        if ( run_.save_coords )
+        long long last_saved_frame_step   = -1;
+        long long last_saved_restart_step = -1;
+        if ( paraview_output_ )
         {
-            if ( writer_ )
-            {
-                std::string numerical_file = run_.output_dir + "/solution/numerical_0.bin";
-                writer_->write( solution_, numerical_file );
-            }
-            else
-            {
-                // TODO(paraview): replace with the ParaView-oriented multi-domain writer.
-                log_.info( "Multi-domain solution snapshots are not implemented yet (TODO: ParaView output)" );
-            }
+            const long long frame_step = completed_steps_;
+            paraview_output_->write_frame( frame_step, solution_ );
+            last_saved_frame_step = frame_step;
+            log_.info_f(
+                "Saved ParaView frame for step %lld: %s", frame_step,
+                paraview_output_->frame_path( frame_step ).c_str()
+            );
         }
 
         // Solve and measure time for each time step
         double       total_time_ms       = 0.0;
         unsigned int total_newton_iters  = 0;
-        int          steps_completed     = 0;
+        int          session_steps       = 0;
         bool         stopped_by_time_tol = false;
         scalar_type  last_F_x_norm       = F_init_norm;
 
-        int ts = 0;
+        long long ts = completed_steps_;
         while ( ts < max_time_steps_ )
         {
             log_.info( "" );
-            log_.info_f( "Time iteration #%d has started", ts + 1 );
+            log_.info_f( "Time iteration #%d has started", static_cast<int>( ts + 1 ) );
             log_.info( "" );
 
             vector_type backup_solution;
@@ -251,7 +274,7 @@ public:
 
                 SCFD_PROFILING_TIC( "Solve" );
                 const bool   converged    = newton_solver_->solve( ch_op_.get(), nullptr, nullptr, solution_ );
-                const double attempt_time = current_prof::inst().toc( "Solve" );
+                const double attempt_time = SCFD_PROFILING_TOC_VALUE( "Solve" );
 
                 scheduler_->step( converged );
 
@@ -289,7 +312,7 @@ public:
             last_F_x_norm        = F_x_norm;
 
             // Track total amount of each component after this step
-            write_component_sums( ts + 1, solution_ );
+            write_component_sums( static_cast<int>( ts + 1 ), solution_ );
 
             // Compute and log the free energy for this step
             auto energies = free_energy_->compute( solution_ );
@@ -304,7 +327,7 @@ public:
             scalar_type diff_prev_norm = vspace_->norm_l2( diff_prev );
 
             tests::step_report report;
-            report.index         = ts + 1;
+            report.index         = static_cast<int>( ts + 1 );
             report.newton_iters  = static_cast<int>( accepted_newton_iters );
             report.resid         = static_cast<double>( F_x_norm );
             report.step_norm     = static_cast<double>( diff_prev_norm );
@@ -313,16 +336,25 @@ public:
             report.step_time_ms  = accepted_step_time;
             tests::log_step_report( log_, report );
 
-            steps_completed = ts + 1;
+            ++session_steps;
+            completed_steps_ = ts + 1;
 
             // Update previous state before the next step
             time_derivative_->set_previous_state( solution_ );
 
-            // Save numerical solution at each step if requested
-            if ( run_.save_coords && writer_ )
+            if ( paraview_output_ && ( completed_steps_ % output_options_.paraview.every == 0 ) )
             {
-                std::string numerical_file = run_.output_dir + "/solution/numerical_" + std::to_string( ts + 1 ) + ".bin";
-                writer_->write( solution_, numerical_file );
+                paraview_output_->write_frame( completed_steps_, solution_ );
+                last_saved_frame_step = completed_steps_;
+                log_.info_f( "Saved ParaView frame for step %lld", completed_steps_ );
+            }
+
+            if ( output_options_.restart.save && output_options_.restart.every > 0 &&
+                 ( completed_steps_ % output_options_.restart.every == 0 ) )
+            {
+                save_restart_now();
+                last_saved_restart_step = completed_steps_;
+                log_.info_f( "Saved restart file for step %lld", completed_steps_ );
             }
 
             // Separate iterations with empty line
@@ -342,21 +374,39 @@ public:
             }
         }
 
+        if ( paraview_output_ && ts != last_saved_frame_step )
+        {
+            paraview_output_->write_frame( ts, solution_ );
+            last_saved_frame_step = ts;
+            log_.info_f( "Saved ParaView frame for step %lld", ts );
+        }
+        if ( output_options_.restart.save && ts != last_saved_restart_step )
+        {
+            save_restart_now();
+            last_saved_restart_step = ts;
+            log_.info_f( "Saved restart file for step %lld", ts );
+        }
+
         tests::final_report report;
-        report.steps_completed  = steps_completed;
+        report.steps_completed  = static_cast<int>( completed_steps_ );
         report.steps_total      = max_time_steps_;
         report.stop_reason      = stopped_by_time_tol ? "time_tol reached" : "max_time_steps reached";
         report.final_resid      = static_cast<double>( last_F_x_norm );
-        report.avg_newton_iters = static_cast<double>( total_newton_iters ) / steps_completed;
-        report.avg_step_time_ms = total_time_ms / steps_completed;
+        report.avg_newton_iters = session_steps > 0 ? static_cast<double>( total_newton_iters ) / session_steps : 0.0;
+        report.avg_step_time_ms = session_steps > 0 ? total_time_ms / session_steps : 0.0;
         report.total_time_ms    = total_time_ms;
         tests::log_final_report( log_, report );
 
-        if ( run_.save_coords && writer_ )
+        if ( paraview_output_ )
         {
             log_.info( "" );
-            log_.info( "Saved solutions:" );
-            log_.info_f( "  Numerical: %s/solution/numerical_*.bin", run_.output_dir.c_str() );
+            log_.info( "Saved ParaView frames:" );
+            log_.info_f( "  Collection: %s/frames.pvd", paraview_output_->directory().c_str() );
+        }
+        if ( output_options_.restart.save )
+        {
+            log_.info( "" );
+            log_.info_f( "Saved rolling restart: %s", restart_file_path().c_str() );
         }
 
 #ifdef SCFD_ENABLE_PROFILING
@@ -379,6 +429,10 @@ private:
         max_steps_    = 10;
         max_retries_  = 10;
 
+        if ( config.contains( "output" ) )
+            output_options_.from_json( config.at( "output" ) );
+        const bool loading_restart = !output_options_.restart.load_from.empty();
+
         newton_params_.from_json( config.at( "solver" ) );
         if ( !config.contains( "problem" ) )
             throw std::runtime_error( "missing required 'problem' section" );
@@ -389,7 +443,10 @@ private:
         ch_params_.from_json( physics );
         free_energy_params_.from_json( physics );
 
-        ic_params_.from_json( problem.at( "initial_condition" ) );
+        if ( problem.contains( "initial_condition" ) )
+            ic_params_.from_json( problem.at( "initial_condition" ) );
+        else if ( !loading_restart )
+            throw std::runtime_error( "missing required 'problem.initial_condition' section" );
 
         const nlohmann::json &time = problem.at( "time" );
         scheduler_params_.from_json( time );
@@ -399,7 +456,7 @@ private:
 
         gamma_          = jacobi_params_.gamma;
         dt_inf_         = scheduler_params_.dt_inf;
-        max_time_steps_ = ( run_.max_time_steps_override > 0 ) ? run_.max_time_steps_override : max_steps_;
+        max_time_steps_ = max_steps_;
 
         if ( !problem.contains( "domains" ) )
             throw std::runtime_error( "missing required 'problem.domains' section" );
@@ -424,10 +481,6 @@ private:
 
         cond_ = boundary_cond_type( boundary_cond_type::utils_hierarchy(), layout_->get_local_bc_params() );
 
-        // TODO(paraview): multi-domain output needs a ParaView-friendly writer; skip it for now.
-        if ( !layout_->is_multi_domain() )
-            writer_ = std::make_unique<writer_type>( part_, tensor_dim );
-
         total_dofs_ = layout_->get_total_cells() * static_cast<long long>( tensor_dim );
 
         // Distributor initialization: fills interior-interface halos and wraps the physical periodic
@@ -443,7 +496,8 @@ private:
         vspace_->init_vector( rhs_ );
         vspace_->assign_scalar( 0.0, rhs_ );
 
-        // Initialize the solution from the selected initial condition.
+        // Initialize the solution from the selected initial condition, unless a restart file is loaded.
+        if ( !loading_restart )
         {
             initial_condition_type::utils_hierarchy ic_utils;
             ic_utils.step   = step_;
@@ -456,6 +510,10 @@ private:
             }
             initial_condition_type initial_condition( ic_utils, ic_params_ );
             initial_condition.fill( solution_ );
+        }
+        else
+        {
+            vspace_->assign_scalar( scalar_type( 0 ), solution_ );
         }
 
         time_derivative_ = std::make_shared<time_derivative_type>(
@@ -507,6 +565,120 @@ private:
 
         newton_solver_ = std::make_shared<newton_solver_type>(
             newton_solver_type::utils_hierarchy( backend_, vspace_ ), newton_params_ );
+
+        if ( loading_restart )
+            load_restart_file();
+
+        if ( output_options_.paraview.enabled )
+            paraview_output_ = std::make_unique<paraview_output_type>(
+                *layout_, part_, run_.output_dir, output_options_.paraview
+            );
+    }
+
+    std::string restart_directory() const
+    {
+        return output_io_detail::resolve_path( run_.output_dir, output_options_.restart.directory );
+    }
+
+    std::string restart_file_path() const
+    {
+        return output_io_detail::join_path( restart_directory(), "latest.bin" );
+    }
+
+    nlohmann::json canonical_restart_config() const
+    {
+        const nlohmann::json resolved = resolved_config();
+        nlohmann::json       cfg;
+        cfg["solver"]             = resolved.at( "solver" );
+        cfg["problem"]["physics"] = resolved.at( "problem" ).at( "physics" );
+        cfg["problem"]["domains"] = resolved.at( "problem" ).at( "domains" );
+        nlohmann::json time       = resolved.at( "problem" ).at( "time" );
+        time.erase( "max_steps" );
+        time.erase( "dt_inf" );
+        cfg["problem"]["time"] = time;
+        cfg["meta"]            = { { "scalar_type", scalar_label_ }, { "tensor_dim", tensor_dim } };
+        return cfg;
+    }
+
+    nlohmann::json build_restart_manifest() const
+    {
+        return { { "schema_version", 1 },
+                 { "completed_steps", completed_steps_ },
+                 { "scheduler",
+                   { { "dt_inf", static_cast<double>( scheduler_->get_dt_inf() ) },
+                     { "success_streak", scheduler_->get_success_streak() } } },
+                 { "config", canonical_restart_config() },
+                 { "fields", nlohmann::json::array( { "psi", "phi" } ) },
+                 { "payload_layout", "component_planar_z_y_x" } };
+    }
+
+    void save_restart_now()
+    {
+        const std::string   path     = restart_file_path();
+        const nlohmann::json manifest = build_restart_manifest();
+        const auto           loc_size = part_.get_own_loc_rect().calc_size();
+        typename vector_type::view_type view( solution_, true );
+        auto row_fill = [&]( int comp, long long j, long long k, scalar_type *dst ) {
+            for ( int i = 0; i < static_cast<int>( loc_size[0] ); ++i )
+                dst[i] = view( i, static_cast<int>( j ), static_cast<int>( k ), comp );
+        };
+        tests::write_restart_file<scalar_type, part_type, binary_file_type>(
+            path, part_, tensor_dim, manifest, row_fill
+        );
+        view.release();
+    }
+
+    void load_restart_file()
+    {
+        const std::string        path = output_options_.restart.load_from;
+        const restart_header_info info = read_restart_header( path );
+        if ( info.scalar_size != sizeof( scalar_type ) )
+            throw std::runtime_error( "restart file scalar_size does not match current scalar_type" );
+        if ( info.tensor_dim != static_cast<std::uint32_t>( tensor_dim ) )
+            throw std::runtime_error( "restart file tensor_dim does not match current tensor_dim" );
+        if ( info.nx != static_cast<std::uint64_t>( part_.dom_size[0] ) ||
+             info.ny != static_cast<std::uint64_t>( part_.dom_size[1] ) ||
+             info.nz != static_cast<std::uint64_t>( part_.dom_size[2] ) )
+            throw std::runtime_error( "restart file grid dimensions do not match current grid" );
+        std::uint64_t expected_payload = info.nx * info.ny * info.nz;
+        expected_payload *= static_cast<std::uint64_t>( tensor_dim ) * sizeof( scalar_type );
+        if ( info.payload_size != expected_payload )
+            throw std::runtime_error( "restart file payload size does not match current grid" );
+
+        const nlohmann::json manifest = read_restart_manifest( path, info );
+        if ( manifest.value( "schema_version", 0 ) != 1 )
+            throw std::runtime_error( "restart file has unsupported schema_version" );
+        if ( !manifest.contains( "config" ) || manifest.at( "config" ) != canonical_restart_config() )
+            throw std::runtime_error(
+                "restart file configuration is incompatible with the current config "
+                "(solver/problem/physics/domains/time differ)"
+            );
+        if ( !manifest.contains( "scheduler" ) )
+            throw std::runtime_error( "restart file has no scheduler state" );
+        const long long step = manifest.value( "completed_steps", -1LL );
+        if ( step < 0 )
+            throw std::runtime_error( "restart file has invalid completed_steps" );
+        const double dt_inf         = manifest.at( "scheduler" ).value( "dt_inf", 0.0 );
+        const int    success_streak = manifest.at( "scheduler" ).value( "success_streak", -1 );
+
+        const auto loc_size = part_.get_own_loc_rect().calc_size();
+        typename vector_type::view_type view( solution_, false );
+        auto store_row = [&]( int comp, long long j, long long k, const scalar_type *src ) {
+            for ( int i = 0; i < static_cast<int>( loc_size[0] ); ++i )
+                view( i, static_cast<int>( j ), static_cast<int>( k ), comp ) = src[i];
+        };
+        read_restart_payload<scalar_type>( path, info, part_, store_row );
+        view.release();
+
+        scheduler_->restore_state( static_cast<scalar_type>( dt_inf ), success_streak );
+        time_derivative_->set_dt_inf( scheduler_->get_dt_inf() );
+        time_derivative_->set_previous_state( solution_ );
+        time_derivative_stationary_->set_previous_state( solution_ );
+        completed_steps_ = step;
+        log_.info_f(
+            "Loaded restart from '%s': step %lld, dt_inf=%e, success_streak=%d", path.c_str(), step, dt_inf,
+            success_streak
+        );
     }
 
     backend_type &             backend_;
@@ -520,6 +692,7 @@ private:
     free_energy_params_type     free_energy_params_;
     initial_condition_params_type ic_params_;
     scheduler_params_type       scheduler_params_;
+    cahn_hilliard_output_options output_options_;
 
     std::unique_ptr<domain_layout_type> layout_;
     long long                   total_dofs_ = 0;
@@ -530,6 +703,7 @@ private:
     int         max_steps_      = 10;
     int         max_retries_    = 10;
     int         max_time_steps_ = 10;
+    long long   completed_steps_ = 0;
     std::string scalar_label_;
 
     grid_step_type      step_;
@@ -552,7 +726,7 @@ private:
     std::shared_ptr<jacobi_op_type>       jacobi_op_stationary_;
     std::shared_ptr<cahn_hilliard_op_type> ch_op_stationary_;
     std::unique_ptr<free_energy_type>     free_energy_;
-    std::unique_ptr<writer_type>          writer_;
+    std::unique_ptr<paraview_output_type> paraview_output_;
     std::shared_ptr<newton_solver_type>   newton_solver_;
 };
 

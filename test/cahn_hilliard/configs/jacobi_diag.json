@@ -43,5 +43,9 @@
       "max_retries": 10,
       "success_threshold": 10
     }
+  },
+  "output": {
+    "paraview": { "enabled": false, "directory": "solution", "every": 1 },
+    "restart": { "save": false, "every": 0, "directory": "restart", "load_from": "" }
   }
 }
