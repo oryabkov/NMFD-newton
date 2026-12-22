@@ -19,6 +19,8 @@
 
 //TODO mesh/device_tag.h is temporal
 
+#include <limits>
+
 #include <scfd/utils/device_tag.h>
 #include <scfd/static_vec/vec.h>
 #include <scfd/static_mat/mat.h>
@@ -119,6 +121,9 @@ struct gmsh_mesh_elem_reference
 
     static const int max_verts_n      = MaxVertsNum;
     static const int face_max_verts_n = FaceMaxVertsNum;
+    /// max primary (corner) vertex count over the supported face types: line2/line3: 2,
+    /// tri3/tri6: 3, quad4/quad8: 4 (TODO quad9 center point - out of scope for now)
+    static const int face_max_prim_verts_n = 4;
 
     int faces_n[ElemTypesNum];
     int verts_n[ElemTypesNum];
@@ -580,36 +585,76 @@ struct gmsh_mesh_elem_reference
         }
         return res;
     }
-    /// Find the permutation relating two orderings of the SAME face node set:
-    /// set2[i] = set1[perm[i]] for i < get_verts_n(face_type) (gather convention:
-    /// "applying perm to set1 yields set2"). Bitwise coordinate equality (the two lists
-    /// must come from the same upload source). Face element types: 2d faces (2/9 triangles,
-    /// 3 quads...) and 1d (1/8 lines); arrays sized by the caller (face_max_verts_n covers
-    /// all currently used face types). No type literals in the body - dispatch by
-    /// face_type through get_verts_n only.
-    /// If some node finds no pair: set perm[i] = -1 (TODO error - no throw).
-    __DEVICE_TAG__ void calc_face_nodes_perm( int face_type, const vec *set1, const vec *set2, int *perm ) const
+    /// Single-int code relating two orderings of the SAME face PRIMARY (corner) node set:
+    /// the code encodes the position of set1[0] in set2 plus the direction of the cyclic
+    /// shift that carries set1 onto set2 - apply_face_nodes_perm(face_type, set1, code, res)
+    /// reproduces set2 (invariant pinned by the tests). Bitwise coordinate equality (the two
+    /// lists must come from the same upload source). Arrays hold the primary vertices only,
+    /// sized face_max_prim_verts_n by the caller; n = get_prim_verts_n(face_type).
+    /// Code sign semantics: the sign distinguishes the 2 factor classes wrt cyclic shifts in
+    /// Dn - rotations (orientation-preserving, normal kept) get the non-negative codes
+    /// (forward: perm = i2, positive case including the identity perm = 0), reflections
+    /// (normal negate) the negative ones (perm = i2 - n). Valid for any Dn; coincidence with
+    /// permutation parity is D3-specific only (a 4-cycle of quad corners is an odd
+    /// permutation but orientation-preserving).
+    /// No bitwise-equal node for set1[0] in set2 (or neither neighbour of it matches
+    /// set1[1]): perm = numeric_limits<int>::max() (TODO error - no throw).
+    __DEVICE_TAG__ void calc_face_nodes_perm( int face_type, const vec *set1, const vec *set2, int &perm ) const
     {
-        int verts_num = get_verts_n( face_type );
-        for ( int i = 0; i < verts_num; ++i )
+        int n = get_prim_verts_n( face_type );
+        int i2 = -1;
+        for ( int i = 0; i < n; ++i )
+            if ( set2[i] == set1[0] )
+            {
+                i2 = i;
+                break;
+            }
+        if ( i2 < 0 )
         {
-            perm[i] = -1; //TODO node set mismatch: set2[i] has no bitwise-equal node in set1
-            for ( int j = 0; j < verts_num; ++j )
-                if ( set2[i] == set1[j] )
-                {
-                    perm[i] = j;
-                    break;
-                }
+            perm = std::numeric_limits<int>::max(); //TODO node set mismatch: set2 has no bitwise-equal node for set1[0]
+            return;
         }
+        if ( set2[( i2 + 1 ) % n] == set1[1] )
+            perm = i2;
+        else if ( set2[( i2 + n - 1 ) % n] == set1[1] )
+            perm = i2 - n;
+        else
+            perm = std::numeric_limits<int>::max(); //TODO node set mismatch: no neighbour of set2[i2] matches set1[1]
     }
-    /// Apply a permutation to a node set: result[i] = set[perm[i]] for
-    /// i < get_verts_n(face_type) - the reindexing companion of calc_face_nodes_perm
-    /// (apply(face_type, set1, perm, res) reproduces set2).
-    __DEVICE_TAG__ void apply_face_nodes_perm( int face_type, const vec *set, const int *perm, vec *result ) const
+    /// Apply the single-int code produced by calc_face_nodes_perm to a FULL face node set
+    /// (sized face_max_verts_n by the caller): corners by the cyclic shift of the code,
+    /// mid-side nodes by the same orientation rule (tri6: slot n_prim + q holds the midpoint
+    /// of the edge prim q -> prim q+1). Invariant: apply(face_type, set1, code, res)
+    /// reproduces set2 for the code calc_face_nodes_perm produced from their primary parts.
+    /// Dispatch by face_type: linear faces (line2/tri3/quad4 - all nodes are primary) and
+    /// line3 (2 primaries + invariant edge midpoint); tri6 (type 9). TODO quad8 (4 corners
+    /// + 4 mids) and quad9 (+ center) would follow the same procedure - out of scope for now.
+    __DEVICE_TAG__ void apply_face_nodes_perm( int face_type, const vec *set, int perm, vec *result ) const
     {
-        int verts_num = get_verts_n( face_type );
-        for ( int i = 0; i < verts_num; ++i )
-            result[i] = set[perm[i]];
+        int n_prim = get_prim_verts_n( face_type );
+        int i2     = ( perm >= 0 ? perm : perm + n_prim );
+        int dir    = ( perm >= 0 ? 1 : -1 );
+
+        for ( int k = 0; k < n_prim; ++k )
+        {
+            int slot = ( ( i2 + dir * k ) % n_prim + n_prim ) % n_prim;
+            result[slot] = set[k];
+        }
+
+        if ( face_type == 9 )
+        {
+            for ( int j = 0; j < 3; ++j )
+            {
+                int q    = ( dir > 0 ? i2 + j : i2 - j - 1 );
+                int slot = n_prim + ( ( q % 3 + 3 ) % 3 );
+                result[slot] = set[n_prim + j];
+            }
+        }
+        else if ( face_type == 8 )
+        {
+            /// single edge midpoint - orientation-invariant, keeps its slot
+            result[2] = set[2];
+        }
     }
     //TODO see shape_func comment and ref_to_phys_jacob_det comment
     //NOTE for plananr elements 3rd component in reference coordinates is simply ignored

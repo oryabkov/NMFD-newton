@@ -12,6 +12,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -490,90 +491,95 @@ void test_primary_map_and_is_3d( const elem_ref_t &ref )
 
 void test_face_nodes_perm( const elem_ref_t &ref )
 {
-    for ( int f = 0; f < 4; ++f )
-    {
-        int   fvn = ref.get_face_verts_n( 11, f );
-        vec_t set1[6];
-        face_nodes_11( ref, f, set1 );
-
-        for ( int o = 0; o < 3; ++o )
-        {
-            vec_t set2[6], res[6];
-            for ( int i = 0; i < fvn; ++i )
-                set2[i] = set1[tri6_orderings[o][i]];
-
-            int perm[6];
-            ref.calc_face_nodes_perm( 9, set1, set2, perm );
-            for ( int i = 0; i < fvn; ++i )
-            {
-                char name[128];
-                std::snprintf( name, sizeof( name ), "face %d order %d: perm[%d] == slot ordering", f, o, i );
-                check( perm[i] == tri6_orderings[o][i], name );
-            }
-
-            ref.apply_face_nodes_perm( 9, set1, perm, res );
-            for ( int i = 0; i < fvn; ++i )
-            {
-                char name[128];
-                std::snprintf( name, sizeof( name ), "face %d order %d: apply(set1, perm)[%d] == set2[%d]", f, o, i,
-                             i );
-                check( res[i] == set2[i], name );
-            }
-        }
-
-        //mismatch: one perturbed node of set2 -> exactly that perm entry is -1, the rest identity
-        vec_t set2_bad[6];
-        for ( int i = 0; i < fvn; ++i )
-            set2_bad[i] = set1[i];
-        set2_bad[2][0] += 1e-3;
-        int perm_bad[6];
-        ref.calc_face_nodes_perm( 9, set1, set2_bad, perm_bad );
-        for ( int i = 0; i < fvn; ++i )
-        {
-            char name[128];
-            std::snprintf( name, sizeof( name ), "face %d mismatch: perm[%d] == %d", f, i, ( i == 2 ? -1 : i ) );
-            check( perm_bad[i] == ( i == 2 ? -1 : i ), name );
-        }
-    }
-}
-
-void test_face_perm_parity_rule( const elem_ref_t &ref )
-{
-    //corner (primary) part parity: even for identity/rotation, odd (a transposition) for the
-    //reversal - pins the T5 orientation flag rule; the full 6-node parity is always even
-    const bool expect_odd_corner[3] = { false, false, true };
+    //expected single-int codes of the 3 valid D3 orderings (see calc's doc comment):
+    //identity -> 0; rotation (corner part even) -> non-negative; reversal -> negative
+    const int expect_code[3] = { 0, 2, -3 };
 
     for ( int f = 0; f < 4; ++f )
     {
         int   fvn    = ref.get_face_verts_n( 11, f );
         int   prim_n = ref.get_face_prim_verts_n( 11, f );
-        vec_t set1[6];
+        vec_t set1[6], set1_prim[elem_ref_t::face_max_prim_verts_n];
         face_nodes_11( ref, f, set1 );
+        for ( int v = 0; v < prim_n; ++v )
+            set1_prim[v] = set1[v]; //corners lead the layout
 
         for ( int o = 0; o < 3; ++o )
         {
-            vec_t set2[6];
+            vec_t set2[6], set2_prim[elem_ref_t::face_max_prim_verts_n], res[6];
             for ( int i = 0; i < fvn; ++i )
                 set2[i] = set1[tri6_orderings[o][i]];
-            int perm[6];
-            ref.calc_face_nodes_perm( 9, set1, set2, perm );
+            for ( int v = 0; v < prim_n; ++v )
+                set2_prim[v] = set2[v];
 
-            int corner_parity = 0, full_parity = 0;
+            int perm;
+            ref.calc_face_nodes_perm( 9, set1_prim, set2_prim, perm );
+            char name[128];
+            std::snprintf( name, sizeof( name ), "face %d order %d: code == %d", f, o, expect_code[o] );
+            check( perm == expect_code[o], name );
+
+            ref.apply_face_nodes_perm( 9, set1, perm, res );
+            for ( int i = 0; i < fvn; ++i )
+            {
+                std::snprintf( name, sizeof( name ), "face %d order %d: apply(set1, code)[%d] == set2[%d]", f, o, i,
+                             i );
+                check( res[i] == set2[i], name );
+            }
+        }
+
+        //mismatch: set2 anchored at set1[0] is perturbed -> no bitwise-equal node for
+        //set1[0] in set2 (the algorithm anchors on set1[0] only) -> the error code
+        vec_t set2_bad[6], set2_bad_prim[elem_ref_t::face_max_prim_verts_n];
+        for ( int i = 0; i < fvn; ++i )
+            set2_bad[i] = set1[i];
+        set2_bad[0][0] += 1e-3;
+        for ( int v = 0; v < prim_n; ++v )
+            set2_bad_prim[v] = set2_bad[v];
+        int perm_bad;
+        ref.calc_face_nodes_perm( 9, set1_prim, set2_bad_prim, perm_bad );
+        char name[128];
+        std::snprintf( name, sizeof( name ), "face %d mismatch: code == numeric_limits<int>::max()", f );
+        check( perm_bad == std::numeric_limits<int>::max(), name );
+    }
+}
+
+void test_face_perm_parity_rule( const elem_ref_t &ref )
+{
+    //the code SIGN is the orientation rule (pins the producer's flip_normal flag):
+    //rotations (orientation-preserving, normal kept) -> code >= 0, reflections (normal
+    //flipped) -> code < 0. For D3 the sign coincides with the corner-part parity of the
+    //ordering (even <=> rotation, odd <=> reversal); the full 6-node permutation is always
+    //even (D3 subset A6). The coincidence is D3-specific - the sign rule is valid for any
+    //Dn (a 4-cycle of quad corners is an odd permutation but orientation-preserving).
+    for ( int f = 0; f < 4; ++f )
+    {
+        int   prim_n = ref.get_face_prim_verts_n( 11, f );
+        vec_t set1[6], set1_prim[elem_ref_t::face_max_prim_verts_n];
+        face_nodes_11( ref, f, set1 );
+        for ( int v = 0; v < prim_n; ++v )
+            set1_prim[v] = set1[v];
+
+        for ( int o = 0; o < 3; ++o )
+        {
+            vec_t set2[6], set2_prim[elem_ref_t::face_max_prim_verts_n];
+            for ( int i = 0; i < 6; ++i )
+                set2[i] = set1[tri6_orderings[o][i]];
+            for ( int v = 0; v < prim_n; ++v )
+                set2_prim[v] = set2[v];
+            int perm;
+            ref.calc_face_nodes_perm( 9, set1_prim, set2_prim, perm );
+
+            int corner_parity = 0;
             for ( int a = 0; a < prim_n; ++a )
                 for ( int b = a + 1; b < prim_n; ++b )
-                    if ( perm[a] > perm[b] )
+                    if ( tri6_orderings[o][a] > tri6_orderings[o][b] )
                         ++corner_parity;
-            for ( int a = 0; a < fvn; ++a )
-                for ( int b = a + 1; b < fvn; ++b )
-                    if ( perm[a] > perm[b] )
-                        ++full_parity;
+            bool is_reverse = ( corner_parity & 1 ) != 0;
 
             char name[128];
-            std::snprintf( name, sizeof( name ), "face %d order %d: full perm parity even (D3 subset A6)", f, o );
-            check( full_parity % 2 == 0, name );
-            std::snprintf( name, sizeof( name ), "face %d order %d: corner parity %s", f, o,
-                           expect_odd_corner[o] ? "odd" : "even" );
-            check( ( corner_parity % 2 == 1 ) == expect_odd_corner[o], name );
+            std::snprintf( name, sizeof( name ), "face %d order %d: code sign %s reversal", f, o,
+                           is_reverse ? "< 0 (reflection)" : ">= 0 (rotation)" );
+            check( ( perm < 0 ) == is_reverse, name );
         }
     }
 }
@@ -599,9 +605,10 @@ void test_face_perm_lifting_identity( const elem_ref_t &ref )
         {
             for ( int i = 0; i < fvn; ++i )
                 C[i] = L[tri6_orderings[o][i]];
-            int perm[6];
-            ref.calc_face_nodes_perm( 9, L, C, perm );    //C[i] = L[perm[i]]
-            ref.apply_face_nodes_perm( 9, R, perm, R2 );  //R2[i] = R[perm[i]]
+            int perm;
+            //full arrays passed - calc reads the primary prefixes (corners lead both lists)
+            ref.calc_face_nodes_perm( 9, L, C, perm );
+            ref.apply_face_nodes_perm( 9, R, perm, R2 );  //R2 in the canonical ordering
 
             //type-2 order-4 cubature points on the reference triangle (3rd component is 0)
             int pnts_n = cub.get_pnts_n( 2, 4 );

@@ -574,19 +574,24 @@ struct device_dg_qubature_ref_funcs
                 typename elem_reference_t::vec R2[elem_reference_t::face_max_verts_n];
                 if ( elem_type == 11 )
                 {
-                    int fvn = elem_ref().get_face_verts_n( elem_type, face_i );
-                    typename elem_reference_t::vec C[elem_reference_t::face_max_verts_n];   // canonical
-                    typename elem_reference_t::vec L[elem_reference_t::face_max_verts_n];   // element-local
-                    for ( int v = 0; v < fvn; ++v )
+                    /// NOTE mixed-mesh readiness (doc only): face_type comes from the face entity
+                    /// (get_face_type(face_id)) while the arrays below are sized element-locally
+                    /// (get_face_prim_verts_n of elem_type); a tet4+tet10 shared face leaves the
+                    /// slot sets unmatched - consistency of the two is assumed here.
+                    int prim_n = elem_ref().get_face_prim_verts_n( elem_type, face_i );
+                    typename elem_reference_t::vec C[elem_reference_t::face_max_prim_verts_n];   // canonical
+                    typename elem_reference_t::vec L[elem_reference_t::face_max_prim_verts_n];   // element-local
+                    for ( int v = 0; v < prim_n; ++v )
                     {
                         C[v] = mesh().faces_vertexes.get_vec( face_id, v );
-                        L[v] = mesh().elems_vertexes.get_vec( i, elem_ref().get_face_vert_i( elem_type, face_i, v ) );
+                        L[v] =
+                            mesh().elems_vertexes.get_vec( i, elem_ref().get_face_prim_vert_i( elem_type, face_i, v ) );
                     }
-                    int perm[elem_reference_t::face_max_verts_n];
-                    elem_ref().calc_face_nodes_perm( face_type, L, C, perm );    // C[i] = L[perm[i]]
+                    int perm;
+                    elem_ref().calc_face_nodes_perm( face_type, L, C, perm );
                     typename elem_reference_t::vec R[elem_reference_t::face_max_verts_n];
                     elem_ref().get_face_verts( elem_type, face_i, R );           // reference coords of the L ordering
-                    elem_ref().apply_face_nodes_perm( face_type, R, perm, R2 );  // R2[i] = R[perm[i]]
+                    elem_ref().apply_face_nodes_perm( face_type, R, perm, R2 );  // R2 in the canonical ordering
                 }
                 for ( int pnt_i = 0; pnt_i < face_pnts_n; ++pnt_i )
                 {
