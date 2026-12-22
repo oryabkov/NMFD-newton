@@ -1,6 +1,7 @@
 #ifndef __TESTS_CAHN_HILLIARD_INITIAL_CONDITION_H__
 #define __TESTS_CAHN_HILLIARD_INITIAL_CONDITION_H__
 
+#include <stdexcept>
 #include <string>
 
 #include <scfd/static_vec/vec.h>
@@ -28,7 +29,7 @@ struct fill_geometry
 };
 
 template <class VectorSpace>
-class droplet_ic
+class rect_ic
 {
 public:
     using vector_space_type = VectorSpace;
@@ -40,10 +41,12 @@ public:
 
     struct params
     {
-        scalar_type half_size  = scalar_type( 0.25 );
-        scalar_type height     = scalar_type( 0.5 );
-        scalar_type value       = scalar_type( 0.9 );
-        scalar_type background = scalar_type( -0.9 );
+        scalar_type center[VectorSpace::dim] = { scalar_type( 0.5 ), scalar_type( 0.5 ), scalar_type( 0.25 ) };
+        scalar_type length                   = scalar_type( 0.5 );
+        scalar_type width                    = scalar_type( 0.5 );
+        scalar_type height                   = scalar_type( 0.5 );
+        scalar_type value                    = scalar_type( 0.9 );
+        scalar_type background               = scalar_type( -0.9 );
 
         params( const std::string & = "", const std::string & = "" )
         {
@@ -51,14 +54,28 @@ public:
 #ifdef NMFD_ENABLE_NLOHMANN
         void from_json( const nlohmann::json &j )
         {
-            half_size  = j.value( "half_size", half_size );
+            if ( j.contains( "center" ) )
+            {
+                const nlohmann::json &c = j.at( "center" );
+                if ( !c.is_array() || c.size() != static_cast<std::size_t>( VectorSpace::dim ) )
+                    throw std::runtime_error( "rect_ic: center must be an array of three coordinates" );
+                for ( int a = 0; a < VectorSpace::dim; ++a )
+                    center[a] = c.at( a ).get<scalar_type>();
+            }
+            length     = j.value( "length", length );
+            width      = j.value( "width", width );
             height     = j.value( "height", height );
             value      = j.value( "value", value );
             background = j.value( "background", background );
         }
         nlohmann::json to_json() const
         {
-            return { { "half_size", half_size },
+            nlohmann::json center_json = nlohmann::json::array();
+            for ( int a = 0; a < VectorSpace::dim; ++a )
+                center_json.push_back( center[a] );
+            return { { "center", center_json },
+                     { "length", length },
+                     { "width", width },
                      { "height", height },
                      { "value", value },
                      { "background", background } };
@@ -68,7 +85,7 @@ public:
     using params_hierarchy = params;
     using utils_hierarchy  = fill_geometry<VectorSpace>;
 
-    droplet_ic( const utils_hierarchy &utils = utils_hierarchy(), const params_hierarchy &prm = params_hierarchy() ) :
+    rect_ic( const utils_hierarchy &utils = utils_hierarchy(), const params_hierarchy &prm = params_hierarchy() ) :
         utils_( utils ), prm_( prm )
     {
     }
@@ -77,7 +94,12 @@ public:
     {
         view_type view( x, false );
 
-        const scalar_type d = prm_.half_size;
+        const scalar_type hx = scalar_type( 0.5 ) * prm_.length;
+        const scalar_type hy = scalar_type( 0.5 ) * prm_.width;
+        const scalar_type hz = scalar_type( 0.5 ) * prm_.height;
+        const scalar_type cx = prm_.center[0];
+        const scalar_type cy = prm_.center[1];
+        const scalar_type cz = prm_.center[2];
         for ( int i = 0; i < utils_.range[0]; i++ )
         {
             for ( int j = 0; j < utils_.range[1]; j++ )
@@ -90,8 +112,9 @@ public:
 
                     view( i, j, k, 0 ) = scalar_type( 0 );
 
-                    if ( x_ > scalar_type( 0.5 ) - d && x_ < scalar_type( 0.5 ) + d &&
-                         y_ > scalar_type( 0.5 ) - d && y_ < scalar_type( 0.5 ) + d && z_ < prm_.height )
+                    if ( x_ > cx - hx && x_ < cx + hx &&
+                         y_ > cy - hy && y_ < cy + hy &&
+                         z_ > cz - hz && z_ < cz + hz )
                     {
                         view( i, j, k, 1 ) = prm_.value;
                     }
@@ -176,6 +199,67 @@ public:
 
 private:
     utils_hierarchy utils_;
+    params_hierarchy prm_;
+};
+
+template <class VectorSpace>
+class constant_ic
+{
+public:
+    using vector_space_type = VectorSpace;
+    using scalar_type       = typename VectorSpace::scalar_type;
+    using vector_type       = typename VectorSpace::vector_type;
+    using view_type         = typename vector_type::view_type;
+    using idx_nd_type       = typename VectorSpace::idx_nd_type;
+    using grid_step_type    = scfd::static_vec::vec<scalar_type, VectorSpace::dim>;
+
+    struct params
+    {
+        scalar_type phi = scalar_type( 1.0 );
+        scalar_type psi = scalar_type( 0.0 );
+
+        params( const std::string & = "", const std::string & = "" )
+        {
+        }
+#ifdef NMFD_ENABLE_NLOHMANN
+        void from_json( const nlohmann::json &j )
+        {
+            phi = j.value( "phi", phi );
+            psi = j.value( "psi", psi );
+        }
+        nlohmann::json to_json() const
+        {
+            return { { "phi", phi }, { "psi", psi } };
+        }
+#endif
+    };
+    using params_hierarchy = params;
+    using utils_hierarchy  = fill_geometry<VectorSpace>;
+
+    constant_ic( const utils_hierarchy &utils = utils_hierarchy(), const params_hierarchy &prm = params_hierarchy() ) :
+        utils_( utils ), prm_( prm )
+    {
+    }
+
+    void fill( vector_type &x ) const
+    {
+        view_type view( x, false );
+        for ( int i = 0; i < utils_.range[0]; ++i )
+        {
+            for ( int j = 0; j < utils_.range[1]; ++j )
+            {
+                for ( int k = 0; k < utils_.range[2]; ++k )
+                {
+                    view( i, j, k, 0 ) = prm_.psi;
+                    view( i, j, k, 1 ) = prm_.phi;
+                }
+            }
+        }
+        view.release();
+    }
+
+private:
+    utils_hierarchy  utils_;
     params_hierarchy prm_;
 };
 

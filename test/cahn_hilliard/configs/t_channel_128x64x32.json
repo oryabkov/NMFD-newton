@@ -1,0 +1,369 @@
+{
+  "solver": {
+    "iteration_operator": {
+      "lin_solver": {
+        "type": "gmres",
+        "basis_size": 25,
+        "batch_size": 1,
+        "preconditioner_side": "L",
+        "reorthogonalization": true,
+        "do_restart_on_false_ritz_convergence": true,
+        "monitor": {
+          "rel_tol": 1e-10,
+          "max_iters_num": 100
+        },
+        "preconditioner": {
+          "type": "mg",
+          "max_levels": 25,
+          "cycle_type": 1,
+          "num_sweeps_pre": 4,
+          "num_sweeps_post": 4,
+          "direct_coarse": false,
+          "smoother": {
+            "alpha_min": 0.05,
+            "alpha_max": 1.5
+          },
+          "coarse_solver": {},
+          "coarsening": {}
+        }
+      }
+    },
+    "convergence_strategy": {
+      "abs_tol": 1e-10,
+      "max_iters_num": 10,
+      "relax_tolerance_factor": 1.0
+    }
+  },
+  "problem": {
+    "domains": [
+      {
+        "Nx": 32,
+        "Ny": 32,
+        "Nz": 32,
+        "Lx": 0.5,
+        "Ly": 0.5,
+        "Lz": 0.5,
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "boundary_conditions": {
+          "left": [
+            [
+              -1,
+              -1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "right": [
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "left_value": [
+            [
+              -0.2,
+              -1.0
+            ],
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ]
+          ],
+          "right_value": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ]
+          ],
+          "cos_theta": 0.0
+        }
+      },
+      {
+        "Nx": 32,
+        "Ny": 32,
+        "Nz": 32,
+        "Lx": 0.5,
+        "Ly": 0.5,
+        "Lz": 0.5,
+        "origin": [
+          0.5,
+          0.0,
+          0.0
+        ],
+        "boundary_conditions": {
+          "left": [
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "right": [
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "left_value": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ]
+          ],
+          "right_value": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ]
+          ],
+          "cos_theta": 0.0
+        }
+      },
+      {
+        "Nx": 64,
+        "Ny": 32,
+        "Nz": 32,
+        "Lx": 1.0,
+        "Ly": 0.5,
+        "Lz": 0.5,
+        "origin": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "boundary_conditions": {
+          "left": [
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "right": [
+            [
+              -1,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "left_value": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ]
+          ],
+          "right_value": [
+            [
+              0.2,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ]
+          ],
+          "cos_theta": 0.0
+        }
+      },
+      {
+        "Nx": 32,
+        "Ny": 32,
+        "Nz": 32,
+        "Lx": 0.5,
+        "Ly": 0.5,
+        "Lz": 0.5,
+        "origin": [
+          0.5,
+          0.5,
+          0.0
+        ],
+        "boundary_conditions": {
+          "left": [
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "right": [
+            [
+              1,
+              1
+            ],
+            [
+              -1,
+              1
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "left_value": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ]
+          ],
+          "right_value": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.2,
+              0.0
+            ],
+            [
+              0.0,
+              0.0
+            ]
+          ],
+          "cos_theta": 0.0
+        }
+      }
+    ],
+    "physics": {
+      "gamma": 0.001,
+      "potential": {
+        "type": "double_well"
+      },
+      "mobility": {
+        "type": "constant",
+        "D": 1.0
+      }
+    },
+    "initial_condition": {
+      "type": "constant",
+      "phi": 1.0,
+      "psi": 0.0
+    },
+    },
+    "time": {
+      "dt_inf": 251.0,
+      "max_steps": 2000,
+      "tol": 1e-05,
+      "max_retries": 5,
+      "success_threshold": 1000
+    }
+  },
+  "output": {
+    "paraview": {
+      "enabled": true,
+      "directory": "solution",
+      "every": 25
+    },
+    "restart": {
+      "save": true,
+      "every": 250,
+      "directory": "restart",
+      "load_from": ""
+    }
+  },
+  "run": {
+    "output_dir": "data/t_channel_128x64x32_20261218_151531",
+    "verbose": false
+  }
+}

@@ -42,6 +42,8 @@ public:
     //  2 for nonlinear
     conditions left[dim][tensor_dim];   // left  boundary condition
     conditions right[dim][tensor_dim];  // right boundary condition
+    scalar_type left_value[dim][tensor_dim]  = {};  // value for left  dirichlet boundary condition (optional)
+    scalar_type right_value[dim][tensor_dim] = {};  // value for right dirichlet boundary condition (optional)
 
 public:
     boundary_cond( conditions left[dim][tensor_dim], conditions right[dim][tensor_dim] )
@@ -72,6 +74,8 @@ public:
         //  2 for nonlinear
         conditions left[dim][tensor_dim]  = { { -1, -1 }, { -1, -1 }, { -1, -1 } };
         conditions right[dim][tensor_dim] = { { -1, -1 }, { -1, -1 }, { -1, -1 } };
+        scalar_type left_value[dim][tensor_dim]  = { { 0, 0 }, { 0, 0 }, { 0, 0 } };
+        scalar_type right_value[dim][tensor_dim] = { { 0, 0 }, { 0, 0 }, { 0, 0 } };
         scalar_type cos_theta = physics_defaults<scalar_type>::cos_theta;
         scalar_type gamma      = physics_defaults<scalar_type>::gamma;
 
@@ -79,15 +83,18 @@ public:
         {
         }
         // Composition from the balancer output: the rank-local table slices the global one.
-        params( const conditions left_[dim][tensor_dim], const conditions right_[dim][tensor_dim], scalar_type gamma_in,
-                scalar_type cos_theta_in )
+        params( const conditions left_[dim][tensor_dim], const conditions right_[dim][tensor_dim],
+                const scalar_type left_value_[dim][tensor_dim], const scalar_type right_value_[dim][tensor_dim],
+                scalar_type gamma_in, scalar_type cos_theta_in )
         {
             for ( int j = 0; j < dim; ++j )
             {
                 for ( int jj = 0; jj < tensor_dim; ++jj )
                 {
-                    left[j][jj]  = left_[j][jj];
-                    right[j][jj] = right_[j][jj];
+                    left[j][jj]        = left_[j][jj];
+                    right[j][jj]       = right_[j][jj];
+                    left_value[j][jj]  = left_value_[j][jj];
+                    right_value[j][jj] = right_value_[j][jj];
                 }
             }
             gamma     = gamma_in;
@@ -113,22 +120,46 @@ public:
                     for ( int c = 0; c < tensor_dim; ++c )
                         right[a][c] = r.at( a ).at( c ).get<int>();
             }
+            if ( j.contains( "left_value" ) )
+            {
+                const nlohmann::json &l = j.at( "left_value" );
+                for ( int a = 0; a < dim; ++a )
+                    for ( int c = 0; c < tensor_dim; ++c )
+                        left_value[a][c] = l.at( a ).at( c ).get<scalar_type>();
+            }
+            if ( j.contains( "right_value" ) )
+            {
+                const nlohmann::json &r = j.at( "right_value" );
+                for ( int a = 0; a < dim; ++a )
+                    for ( int c = 0; c < tensor_dim; ++c )
+                        right_value[a][c] = r.at( a ).at( c ).get<scalar_type>();
+            }
         }
         nlohmann::json to_json() const
         {
             nlohmann::json left_json  = nlohmann::json::array();
             nlohmann::json right_json = nlohmann::json::array();
+            nlohmann::json left_values_json  = nlohmann::json::array();
+            nlohmann::json right_values_json = nlohmann::json::array();
             for ( int a = 0; a < dim; ++a )
             {
                 left_json.push_back( nlohmann::json::array() );
                 right_json.push_back( nlohmann::json::array() );
+                left_values_json.push_back( nlohmann::json::array() );
+                right_values_json.push_back( nlohmann::json::array() );
                 for ( int c = 0; c < tensor_dim; ++c )
                 {
                     left_json[a].push_back( left[a][c] );
                     right_json[a].push_back( right[a][c] );
+                    left_values_json[a].push_back( left_value[a][c] );
+                    right_values_json[a].push_back( right_value[a][c] );
                 }
             }
-            return { { "left", left_json }, { "right", right_json }, { "cos_theta", cos_theta },
+            return { { "left", left_json },
+                     { "right", right_json },
+                     { "left_value", left_values_json },
+                     { "right_value", right_values_json },
+                     { "cos_theta", cos_theta },
                      { "gamma", gamma } };
         }
 #endif
@@ -167,8 +198,10 @@ public:
         {
             for ( int jj = 0; jj < tensor_dim; ++jj )
             {
-                left[j][jj]  = prm.left[j][jj];
-                right[j][jj] = prm.right[j][jj];
+                left[j][jj]        = prm.left[j][jj];
+                right[j][jj]       = prm.right[j][jj];
+                left_value[j][jj]  = prm.left_value[j][jj];
+                right_value[j][jj] = prm.right_value[j][jj];
             }
         }
         gamma_     = prm.gamma;
@@ -275,6 +308,10 @@ public:
                     {
                         res[jj] = nonlinear_ghost( res[jj], compute_A( scaled_step[j], delta_ ) );
                     }
+                    else if ( left[j][jj] == -1 )
+                    {
+                        res[jj] = scalar_type( 2 ) * left_value[j][jj] - res[jj];
+                    }
                     else
                     {
                         res[jj] *= left[j][jj];
@@ -293,6 +330,10 @@ public:
                     if ( right[j][jj] == 2 )
                     {
                         res[jj] = nonlinear_ghost( res[jj], compute_A( scaled_step[j], delta_ ) );
+                    }
+                    else if ( right[j][jj] == -1 )
+                    {
+                        res[jj] = scalar_type( 2 ) * right_value[j][jj] - res[jj];
                     }
                     else
                     {

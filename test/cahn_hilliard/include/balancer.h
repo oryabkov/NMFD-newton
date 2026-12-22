@@ -9,7 +9,7 @@
 namespace tests
 {
 
-template <int Dim, class Ord, class BigOrd, int TensorDim>
+template <int Dim, class Ord, class BigOrd, int TensorDim, class Scalar>
 class balancer
 {
 public:
@@ -42,8 +42,10 @@ public:
     // Decompose `dom_size` into num_procs blocks.
     void balance(
         const big_ord_vec_t &dom_size, int num_procs, int myid, const int global_left_bc[Dim][TensorDim],
-        const int global_right_bc[Dim][TensorDim], std::vector<big_ord_rect_t> &proc_rects,
+        const int global_right_bc[Dim][TensorDim], const Scalar global_left_value[Dim][TensorDim],
+        const Scalar global_right_value[Dim][TensorDim], std::vector<big_ord_rect_t> &proc_rects,
         big_ord_rect_t &my_glob_rect, int loc_left_bc[Dim][TensorDim], int loc_right_bc[Dim][TensorDim],
+        Scalar loc_left_value[Dim][TensorDim], Scalar loc_right_value[Dim][TensorDim],
         bool_vec_t &periodic_flags ) const
     {
         ord_vec_t dims = grid_dims( num_procs );
@@ -74,8 +76,10 @@ public:
             bool on_high = ( my_pc[j] == dims[j] - 1 );
             for ( int c = 0; c < TensorDim; ++c )
             {
-                loc_left_bc[j][c]  = on_low ? global_left_bc[j][c] : 0;
-                loc_right_bc[j][c] = on_high ? global_right_bc[j][c] : 0;
+                loc_left_bc[j][c]     = on_low ? global_left_bc[j][c] : 0;
+                loc_right_bc[j][c]    = on_high ? global_right_bc[j][c] : 0;
+                loc_left_value[j][c]  = on_low ? global_left_value[j][c] : Scalar( 0 );
+                loc_right_value[j][c] = on_high ? global_right_value[j][c] : Scalar( 0 );
             }
             periodic_flags[j] = ( global_left_bc[j][0] == 0 ) || ( global_right_bc[j][0] == 0 );
         }

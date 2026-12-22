@@ -1,0 +1,75 @@
+{
+  "solver": {
+    "iteration_operator": {
+      "lin_solver": {
+        "type": "gmres",
+        "basis_size": 25,
+        "batch_size": 1,
+        "preconditioner_side": "L",
+        "reorthogonalization": true,
+        "do_restart_on_false_ritz_convergence": true,
+        "monitor": { "rel_tol": 1e-10, "max_iters_num": 100 },
+        "preconditioner": {
+          "type": "mg",
+          "max_levels": 25,
+          "cycle_type": 1,
+          "num_sweeps_pre": 4,
+          "num_sweeps_post": 4,
+          "direct_coarse": false,
+          "smoother": { "alpha_min": 0.05, "alpha_max": 1.5 },
+          "coarse_solver": {},
+          "coarsening": {}
+        }
+      }
+    },
+    "convergence_strategy": { "abs_tol": 1e-10, "max_iters_num": 10, "relax_tolerance_factor": 1.0 }
+  },
+  "problem": {
+    "domains": [
+      {
+        "Nx": 128,
+        "Ny": 128,
+        "Nz": 128,
+        "Lx": 1.0,
+        "Ly": 1.0,
+        "Lz": 1.0,
+        "origin": [0.0, 0.0, 0.0],
+        "boundary_conditions": {
+          // Periodic in x/y; droplet on the bottom z wall.
+          // z-left (bottom): psi Neumann (1), phi nonlinear contact angle (2).
+          // z-right (top): psi and phi Neumann (1).
+          "left": [[0, 0], [0, 0], [1, 2]],
+          "right": [[0, 0], [0, 0], [1, 1]],
+          "cos_theta": 0.5
+        }
+      }
+    ],
+    "physics": {
+      // N=128: xi=sqrt(2*gamma)=0.02236, 10-90% interface thickness ~6.3 cells;
+      // contact-angle A = h*cos_theta/xi ~0.175 < 1; dt_inf=1200 > M/(4*gamma)=1000.
+      "gamma": 2.5e-4,
+      "potential": { "type": "double_well" },
+      "mobility": { "type": "constant", "D": 1.0 }
+    },
+    "initial_condition": {
+      "type": "rect",
+      "center": [0.5, 0.5, 0.25],
+      "length": 0.5,
+      "width": 0.5,
+      "height": 0.5,
+      "value": 0.9,
+      "background": -0.9
+    },
+    "time": {
+      "dt_inf": 1200.0,
+      "max_steps": 20,
+      "tol": 0.0,
+      "max_retries": 10,
+      "success_threshold": 1000
+    }
+  },
+  "output": {
+    "paraview": { "enabled": true, "directory": "solution", "every": 2 },
+    "restart": { "save": true, "every": 10, "directory": "restart", "load_from": "" }
+  }
+}

@@ -38,7 +38,7 @@ public:
     using idx_nd_type          = scfd::static_vec::vec<int, dim>;
     using grid_step_type       = scfd::static_vec::vec<scalar_type, dim>;
     using rect_type            = scfd::static_vec::rect<int, dim>;
-    using balancer_type        = balancer<dim, ord_type, big_ord_type, tensor_dim>;
+    using balancer_type        = balancer<dim, ord_type, big_ord_type, tensor_dim, scalar_type>;
 
     domain_layout(
         const std::vector<domain_type> &domains, const comm_info_type &comm_info, scalar_type gamma
@@ -137,15 +137,18 @@ private:
     }
 
     static void copy_bc_tables(
-        const boundary_cond_params_type &bc, int left[dim][tensor_dim], int right[dim][tensor_dim]
+        const boundary_cond_params_type &bc, int left[dim][tensor_dim], int right[dim][tensor_dim],
+        scalar_type left_value[dim][tensor_dim], scalar_type right_value[dim][tensor_dim]
     )
     {
         for ( int a = 0; a < dim; ++a )
         {
             for ( int c = 0; c < tensor_dim; ++c )
             {
-                left[a][c]  = bc.left[a][c];
-                right[a][c] = bc.right[a][c];
+                left[a][c]        = bc.left[a][c];
+                right[a][c]       = bc.right[a][c];
+                left_value[a][c]  = bc.left_value[a][c];
+                right_value[a][c] = bc.right_value[a][c];
             }
         }
     }
@@ -178,14 +181,21 @@ private:
         big_rect_type              my_own_glob_rect;
         int                        left_bc[dim][tensor_dim];
         int                        right_bc[dim][tensor_dim];
+        scalar_type                left_value[dim][tensor_dim];
+        scalar_type                right_value[dim][tensor_dim];
         periodic_flags_type        periodic_flags;
         int                        global_left[dim][tensor_dim];
         int                        global_right[dim][tensor_dim];
-        copy_bc_tables( effective.get_boundary_conditions(), global_left, global_right );
+        scalar_type                global_left_value[dim][tensor_dim];
+        scalar_type                global_right_value[dim][tensor_dim];
+        copy_bc_tables(
+            effective.get_boundary_conditions(), global_left, global_right, global_left_value, global_right_value
+        );
 
         bal.balance(
-            dom_sz, comm_info_.num_procs, comm_info_.myid, global_left, global_right, proc_rects,
-            my_own_glob_rect, left_bc, right_bc, periodic_flags
+            dom_sz, comm_info_.num_procs, comm_info_.myid, global_left, global_right, global_left_value,
+            global_right_value, proc_rects, my_own_glob_rect, left_bc, right_bc, left_value, right_value,
+            periodic_flags
         );
         part_.proc_rects = proc_rects;
 
@@ -196,8 +206,8 @@ private:
 
         periodic_flags_ = periodic_flags;
         physical_origin_ = p.origin;
-        local_bc_params_  = boundary_cond_params_type(
-            left_bc, right_bc, gamma_, p.boundary_conditions.cos_theta
+        local_bc_params_ = boundary_cond_params_type(
+            left_bc, right_bc, left_value, right_value, gamma_, p.boundary_conditions.cos_theta
         );
 
         effective_domains_.clear();
@@ -374,9 +384,15 @@ private:
                         if ( internal )
                         {
                             if ( side == 0 )
-                                effective.get_boundary_conditions().left[a][c] = 0;
+                            {
+                                effective.get_boundary_conditions().left[a][c]       = 0;
+                                effective.get_boundary_conditions().left_value[a][c] = scalar_type( 0 );
+                            }
                             else
-                                effective.get_boundary_conditions().right[a][c] = 0;
+                            {
+                                effective.get_boundary_conditions().right[a][c]       = 0;
+                                effective.get_boundary_conditions().right_value[a][c] = scalar_type( 0 );
+                            }
                         }
                         else if ( value == 0 )
                         {
@@ -404,6 +420,8 @@ private:
 
         int           my_left_bc[dim][tensor_dim];
         int           my_right_bc[dim][tensor_dim];
+        scalar_type   my_left_value[dim][tensor_dim]  = {};
+        scalar_type   my_right_value[dim][tensor_dim] = {};
         big_rect_type my_mapped_rect;
 
         balancer_type bal;
@@ -415,9 +433,13 @@ private:
                 static_cast<big_ord_type>( eff.get_size()[1] ),
                 static_cast<big_ord_type>( eff.get_size()[2] )
             );
-            int global_left[dim][tensor_dim];
-            int global_right[dim][tensor_dim];
-            copy_bc_tables( eff.get_boundary_conditions(), global_left, global_right );
+            int         global_left[dim][tensor_dim];
+            int         global_right[dim][tensor_dim];
+            scalar_type global_left_value[dim][tensor_dim];
+            scalar_type global_right_value[dim][tensor_dim];
+            copy_bc_tables(
+                eff.get_boundary_conditions(), global_left, global_right, global_left_value, global_right_value
+            );
 
             for ( int p = 0; p < ranks_per_domain; ++p )
             {
@@ -425,10 +447,13 @@ private:
                 big_rect_type              my_block_rect;
                 int                        left_bc[dim][tensor_dim];
                 int                        right_bc[dim][tensor_dim];
+                scalar_type                left_value[dim][tensor_dim];
+                scalar_type                right_value[dim][tensor_dim];
                 periodic_flags_type        block_periodic_flags;
                 bal.balance(
-                    dom_sz, ranks_per_domain, p, global_left, global_right, proc_rects, my_block_rect,
-                    left_bc, right_bc, block_periodic_flags
+                    dom_sz, ranks_per_domain, p, global_left, global_right, global_left_value,
+                    global_right_value, proc_rects, my_block_rect, left_bc, right_bc, left_value,
+                    right_value, block_periodic_flags
                 );
 
                 for ( int q = 0; q < ranks_per_domain; ++q )
@@ -450,8 +475,10 @@ private:
                     {
                         for ( int c = 0; c < tensor_dim; ++c )
                         {
-                            my_left_bc[a][c]  = left_bc[a][c];
-                            my_right_bc[a][c] = right_bc[a][c];
+                            my_left_bc[a][c]     = left_bc[a][c];
+                            my_right_bc[a][c]    = right_bc[a][c];
+                            my_left_value[a][c]  = left_value[a][c];
+                            my_right_value[a][c] = right_value[a][c];
                         }
                     }
                 }
@@ -467,8 +494,8 @@ private:
         }
 
         physical_origin_ = min_origin;
-        local_bc_params_  = boundary_cond_params_type(
-            my_left_bc, my_right_bc, gamma_,
+        local_bc_params_ = boundary_cond_params_type(
+            my_left_bc, my_right_bc, my_left_value, my_right_value, gamma_,
             effective_domains_[my_domain].get_boundary_conditions().cos_theta
         );
     }

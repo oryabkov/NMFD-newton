@@ -190,24 +190,29 @@ int main( int argc, char *argv[] )
     int global_left_bc[3][2]  = { { -1, -1 }, { -1, -1 }, { -1, -1 } };
     // int global_right_bc[3][2] = { { -1, -1 }, { -1, -1 }, { -1, -1 } };
     int global_right_bc[3][2] = { { 0, 0 }, { 0, 0 }, { 0, 0 } };
+    scalar global_left_value[3][2]  = {};
+    scalar global_right_value[3][2] = {};
 
     big_idx_t dom_sz( grid_size, grid_size, grid_size );
     part_t    part( comm_world, dom_sz );
 
     // The balancer splits the global domain into congruent
     // power-of-two blocks and derives this rank's local BCs
-    tests::balancer<dim, ord_t, big_ord_t, tensor_dim> bal;
+    tests::balancer<dim, ord_t, big_ord_t, tensor_dim, scalar> bal;
 
     std::vector<big_rect_t> proc_rects;
     big_rect_t              my_own_glob_rect;
     int                     left_bc[3][2];
     int                     right_bc[3][2];
+    scalar                  left_value[3][2];
+    scalar                  right_value[3][2];
     periodic_flags_t        periodic_flags;
     try
     {
         bal.balance(
-            dom_sz, comm_world.num_procs, comm_world.myid, global_left_bc, global_right_bc, proc_rects,
-            my_own_glob_rect, left_bc, right_bc, periodic_flags );
+            dom_sz, comm_world.num_procs, comm_world.myid, global_left_bc, global_right_bc,
+            global_left_value, global_right_value, proc_rects, my_own_glob_rect, left_bc, right_bc,
+            left_value, right_value, periodic_flags );
     }
     catch ( const std::exception &e )
     {

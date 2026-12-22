@@ -91,9 +91,10 @@ public:
     using domain_layout_type = tests::domain_layout<vector_space_type, part_type>;
     using paraview_output_type = tests::paraview_output<vector_space_type, domain_layout_type, part_type, binary_file_type>;
 
-    using droplet_ic_type       = tests::droplet_ic<vector_space_type>;
-    using random_ic_type        = tests::random_ic<vector_space_type>;
-    using initial_condition_type = tests::initial_condition_runtime<droplet_ic_type, random_ic_type>;
+    using rect_ic_type           = tests::rect_ic<vector_space_type>;
+    using random_ic_type         = tests::random_ic<vector_space_type>;
+    using constant_ic_type       = tests::constant_ic<vector_space_type>;
+    using initial_condition_type = tests::initial_condition_runtime<rect_ic_type, random_ic_type, constant_ic_type>;
     using initial_condition_params_type = typename initial_condition_type::params_hierarchy;
 
     using time_derivative_type = tests::time_derivative<vector_space_type, tensor_type>;
