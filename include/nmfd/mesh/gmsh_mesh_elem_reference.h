@@ -599,7 +599,7 @@ struct gmsh_mesh_elem_reference
     /// permutation but orientation-preserving).
     /// No bitwise-equal node for set1[0] in set2 (or neither neighbour of it matches
     /// set1[1]): perm = numeric_limits<int>::max() (TODO error - no throw).
-    __DEVICE_TAG__ void calc_face_nodes_perm( int face_type, const vec *set1, const vec *set2, int &perm ) const
+    __DEVICE_TAG__ void calc_face_nodes_perm( int face_type, const vec set1[face_max_prim_verts_n], const vec set2[face_max_prim_verts_n], int &perm ) const
     {
         int n = get_prim_verts_n( face_type );
         int i2 = -1;
@@ -629,7 +629,7 @@ struct gmsh_mesh_elem_reference
     /// Dispatch by face_type: linear faces (line2/tri3/quad4 - all nodes are primary) and
     /// line3 (2 primaries + invariant edge midpoint); tri6 (type 9). TODO quad8 (4 corners
     /// + 4 mids) and quad9 (+ center) would follow the same procedure - out of scope for now.
-    __DEVICE_TAG__ void apply_face_nodes_perm( int face_type, const vec *set, int perm, vec *result ) const
+    __DEVICE_TAG__ void apply_face_nodes_perm( int face_type, const vec set[face_max_verts_n], int perm, vec result[face_max_verts_n] ) const
     {
         int n_prim = get_prim_verts_n( face_type );
         int i2     = ( perm >= 0 ? perm : perm + n_prim );
