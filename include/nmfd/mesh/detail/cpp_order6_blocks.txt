@@ -1,0 +1,440 @@
+REFERENCE COPY of the pipeline output, generated 2026-12-24 by emit_cpp_rules.py (script and
+the getfem++ .IM sources copied into this folder for reference). The blocks below were pasted
+into ../cubature_reference.h; manual guard edits are noted per block.
+NOTE (2026-12-28): the "*2+2" static caps listed under PLUMBED EDITS were later reverted to
+"*2+1" with static-limit guards in device_dg_qubature_ref::init; the rule blocks below remain
+exactly as pasted into cubature_reference.h.
+
+Order-6 cubature blocks for contrib/NMFD/include/nmfd/mesh/cubature_reference.h
+Sources: getfem++ cubature/{TRIANGLE_6,TETRA_6,HEXAHEDRON_9}.IM + analytic 4-pt Gauss.
+All rules verified exact through their claimed degree (monomial test, see report).
+Line refs are to the pre-edit file; blocks contain only the novel part - add the
+`if ( max_order == 5/6 ) return;` guards and throws manually as noted.
+
+PLUMBED EDITS (manual, outside this file's blocks):
+  * cubature_reference.h: face_cubature_reference_max_pnts_n<6> = 16 + `case 6` in
+    get_face_cubature_reference_max_pnts_n
+  * device_dg_qubature_ref_impl.h: `* 2 + 1` -> `* 2 + 2` at the DEFINE_CONSTANT_BUFFER
+    cub_ref macro, copy_data_to_const_buf specialization + getter, generic decl, and
+    qub_reference_t in init(); init() guards vol/faces_qub_order -> capacity checks
+    `> NMFD_DG_MAX_POLY_ORDER * 2 + 2`; buffer sizing -> get_cubature_reference_max_pnts_n(
+    vol_qub_order) / get_face_cubature_reference_max_pnts_n( faces_qub_order)
+  * device_dg_qubature_ref_funcs.h: qub_reference_t `* 2 + 1` -> `* 2 + 2`
+  * dg/detail/const_data_access.h: get_cub_ref() `* 2 + 1` -> `* 2 + 2`
+  * device_dg_qubature_ref.h: init() doc comment (orders up to NMFD_DG_MAX_POLY_ORDER*2+2)
+
+=== __init_line: order 6 (4-pt Gauss) ===
+Manual context edits: throw guard at the top of __init_line `max_order > 5` ->
+`max_order > 6`; cap the orders 4,5 loop `order <= max_order` ->
+`order <= max_order && order <= 5`; add `if ( max_order == 5 ) return;` before
+the block below (the function ends right after it):
+
+        //order 6 - 4-point Gauss rule (exact through septic)
+        const T x_gauss_4a = T( 0.86113631159405257522 );
+        const T x_gauss_4b = T( 0.33998104358485626480 );
+        const T w_gauss_4a = T( 0.34785484513745385737 );
+        const T w_gauss_4b = T( 0.65214515486254614263 );
+        pnts_n[6] = 4;
+        weights[6][0] = w_gauss_4a;
+        weights[6][1] = w_gauss_4b;
+        weights[6][2] = w_gauss_4b;
+        weights[6][3] = w_gauss_4a;
+        pnts[6][0][0] = -x_gauss_4a;
+        pnts[6][1][0] = -x_gauss_4b;
+        pnts[6][2][0] = x_gauss_4b;
+        pnts[6][3][0] = x_gauss_4a;
+
+=== __init_quad: order 6 (4x4 tensor of 4-pt Gauss) ===
+Manual context: insert between `if ( max_order == 5 ) return;` and the throw;
+end the block with `if ( max_order == 6 ) return;` before the throw. Points are
+ordered x-slow / y-fast as in the X_2/Y_2 block; W_3 sums to one and is
+multiplied by ref_area in the fill loop:
+
+        //order 6 - direct product of 2 4th order Gauss quadratures
+        //4-point Gauss nodes on [-1, 1]: +-0.86113631159405257522, +-0.33998104358485626480;
+        //weights 0.34785484513745385737 (outer nodes), 0.65214515486254614263 (inner nodes);
+        //halved per direction so that W_3 sums to one
+        double W_3[16] = { 0.030250748321400501, 0.056712962962962958, 0.056712962962962958,
+                           0.030250748321400501, 0.056712962962962958, 0.10632332575267356,
+                           0.10632332575267356, 0.056712962962962958, 0.056712962962962958,
+                           0.10632332575267356, 0.10632332575267356, 0.056712962962962958,
+                           0.030250748321400501, 0.056712962962962958, 0.056712962962962958,
+                           0.030250748321400501 };
+        double X_3[16] = { -0.86113631159405257, -0.86113631159405257, -0.86113631159405257,
+                           -0.86113631159405257, -0.33998104358485626, -0.33998104358485626,
+                           -0.33998104358485626, -0.33998104358485626, 0.33998104358485626,
+                           0.33998104358485626, 0.33998104358485626, 0.33998104358485626,
+                           0.86113631159405257, 0.86113631159405257, 0.86113631159405257,
+                           0.86113631159405257 };
+        double Y_3[16] = { -0.86113631159405257, -0.33998104358485626, 0.33998104358485626,
+                           0.86113631159405257, -0.86113631159405257, -0.33998104358485626,
+                           0.33998104358485626, 0.86113631159405257, -0.86113631159405257,
+                           -0.33998104358485626, 0.33998104358485626, 0.86113631159405257,
+                           -0.86113631159405257, -0.33998104358485626, 0.33998104358485626,
+                           0.86113631159405257 };
+        double Z_3[16] = { 0, 0, 0,
+                           0, 0, 0,
+                           0, 0, 0,
+                           0, 0, 0,
+                           0, 0, 0,
+                           0 };
+
+        pnts_n[6] = 16;
+        for ( int pnt_i = 0; pnt_i < 16; pnt_i++ )
+        {
+            weights[6][pnt_i] = W_3[pnt_i] * ref_area;
+            pnts[6][pnt_i][0] = X_3[pnt_i];
+            pnts[6][pnt_i][1] = Y_3[pnt_i];
+            pnts[6][pnt_i][2] = Z_3[pnt_i];
+        };
+
+=== __init_triangle: order 6 (getfem IM_TRIANGLE(6), 12 pts) ===
+Manual context: insert between `if ( max_order == 5 ) return;` and the throw;
+end the block with `if ( max_order == 6 ) return;` before the throw. Weights are
+embedded as-is (sum = 0.5 = ref area), so no ref_area multiplication:
+
+        /// NOTE from getfem++ cubature/TRIANGLE_6.IM (Encyclopaedia of Cubature
+        /// Formulas), 12 points, exact through degree 6. Weights already account for
+        /// the reference triangle area (sum up to 0.5), so they are used as-is here
+        /// without multiplying on ref_area (as in the getfem blocks of __init_tetrahedron)
+        T W_5[12] = { 0.025422453185103409, 0.025422453185103409, 0.025422453185103409,
+                      0.058393137863189684, 0.058393137863189684, 0.058393137863189684,
+                      0.041425537809186785, 0.041425537809186785, 0.041425537809186785,
+                      0.041425537809186785, 0.041425537809186785, 0.041425537809186785 };
+        T X_5[12] = { 0.063089014491502227, 0.063089014491502227, 0.87382197101699555,
+                      0.24928674517091043, 0.24928674517091043, 0.50142650965817914,
+                      0.053145049844816945, 0.053145049844816945, 0.31035245103378439,
+                      0.31035245103378439, 0.63650249912139867, 0.63650249912139867 };
+        T Y_5[12] = { 0.063089014491502227, 0.87382197101699555, 0.063089014491502227,
+                      0.24928674517091043, 0.50142650965817914, 0.24928674517091043,
+                      0.31035245103378439, 0.63650249912139867, 0.053145049844816945,
+                      0.63650249912139867, 0.053145049844816945, 0.31035245103378439 };
+        pnts_n[6] = 12;
+        for ( int pnt_i = 0; pnt_i < 12; pnt_i++ )
+        {
+            weights[6][pnt_i] = W_5[pnt_i];
+            pnts[6][pnt_i][0] = X_5[pnt_i];
+            pnts[6][pnt_i][1] = Y_5[pnt_i];
+            pnts[6][pnt_i][2] = T( 0.f );
+        };
+
+=== __init_tetrahedron: order 6 (getfem IM_TETRAHEDRON(6), 24 pts) ===
+Manual context: replaces the commented 15-point order-6 block; keep the commented
+order-8 TODO block and the throw after it; end the block with
+`if ( max_order == 6 ) return;` before the throw. Weights embedded as-is
+(sum = 1/6 = ref volume), no ref_vol multiplication:
+
+        /// NOTE from getfem++ cubature/TETRA_6.IM (Encyclopaedia of Cubature
+        /// Formulas), 24 points, exact through degree 6. Weights already account for
+        /// the reference tetrahedron volume (sum up to 1/6), so they are used as-is
+        /// here without multiplying on ref_vol (as in the getfem blocks above)
+        T W_5[24] = { 0.0066537917096945818, 0.0066537917096945818, 0.0066537917096945818,
+                      0.0066537917096945818, 0.0016795351758867739, 0.0016795351758867739,
+                      0.0016795351758867739, 0.0016795351758867739, 0.0092261969239424545,
+                      0.0092261969239424545, 0.0092261969239424545, 0.0092261969239424545,
+                      0.0080357142857142849, 0.0080357142857142849, 0.0080357142857142849,
+                      0.0080357142857142849, 0.0080357142857142849, 0.0080357142857142849,
+                      0.0080357142857142849, 0.0080357142857142849, 0.0080357142857142849,
+                      0.0080357142857142849, 0.0080357142857142849, 0.0080357142857142849 };
+        T X_5[24] = { 0.21460287125915203, 0.21460287125915203, 0.21460287125915203,
+                      0.35619138622254387, 0.040673958534611351, 0.040673958534611351,
+                      0.040673958534611351, 0.87797812439616596, 0.032986329573173601,
+                      0.32233789014227548, 0.32233789014227548, 0.32233789014227548,
+                      0.063661001875017525, 0.063661001875017525, 0.063661001875017525,
+                      0.063661001875017525, 0.063661001875017525, 0.063661001875017525,
+                      0.26967233145831582, 0.26967233145831582, 0.26967233145831582,
+                      0.60300566479164908, 0.60300566479164908, 0.60300566479164908 };
+        T Y_5[24] = { 0.21460287125915203, 0.21460287125915203, 0.35619138622254387,
+                      0.21460287125915203, 0.040673958534611351, 0.040673958534611351,
+                      0.87797812439616596, 0.040673958534611351, 0.32233789014227548,
+                      0.032986329573173601, 0.32233789014227548, 0.32233789014227548,
+                      0.063661001875017525, 0.063661001875017525, 0.26967233145831582,
+                      0.26967233145831582, 0.60300566479164908, 0.60300566479164908,
+                      0.063661001875017525, 0.063661001875017525, 0.60300566479164908,
+                      0.063661001875017525, 0.063661001875017525, 0.26967233145831582 };
+        T Z_5[24] = { 0.21460287125915203, 0.35619138622254387, 0.21460287125915203,
+                      0.21460287125915203, 0.040673958534611351, 0.87797812439616596,
+                      0.040673958534611351, 0.040673958534611351, 0.32233789014227548,
+                      0.32233789014227548, 0.032986329573173601, 0.32233789014227548,
+                      0.26967233145831582, 0.60300566479164908, 0.063661001875017525,
+                      0.60300566479164908, 0.063661001875017525, 0.26967233145831582,
+                      0.063661001875017525, 0.60300566479164908, 0.063661001875017525,
+                      0.063661001875017525, 0.26967233145831582, 0.063661001875017525 };
+        pnts_n[6] = 24;
+        for ( int pnt_i = 0; pnt_i < 24; pnt_i++ )
+        {
+            weights[6][pnt_i] = W_5[pnt_i];
+            pnts[6][pnt_i][0] = X_5[pnt_i];
+            pnts[6][pnt_i][1] = Y_5[pnt_i];
+            pnts[6][pnt_i][2] = Z_5[pnt_i];
+        };
+
+=== __init_hexahedron: order 6 slot (getfem IM_HEXAHEDRON(9), 58 pts) ===
+Manual context: insert after `if ( max_order == 5 ) return;` (before the commented
+27-point block / throw); end the block with `if ( max_order == 6 ) return;`. The .IM
+data lives on the 0..1 cube; points are mapped with x -> 2x - 1 and weights kept
+as-is (sum to one, multiplied by ref_vol in the fill loop as in the HEXAHEDRON(5)
+block):
+
+        //order 6 - HEXAHEDRON(9) from getfem++ see cubature/HEXAHEDRON_9.IM (originally was on
+        //0..1 cube and had 58 points with full hyperoctahedral symmetry; mapped to -1..1
+        //with x -> 2x - 1, weights sum to one and are multiplied on ref_vol below)
+        T W_3[58] = { 0.05415937446870682, 0.05415937446870682, 0.05415937446870682,
+                      0.05415937446870682, 0.05415937446870682, 0.05415937446870682,
+                      0.011473725767022205, 0.011473725767022205, 0.011473725767022205,
+                      0.011473725767022205, 0.011473725767022205, 0.011473725767022205,
+                      0.011473725767022205, 0.011473725767022205, 0.011473725767022205,
+                      0.011473725767022205, 0.011473725767022205, 0.011473725767022205,
+                      0.024857479768002937, 0.024857479768002937, 0.024857479768002937,
+                      0.024857479768002937, 0.024857479768002937, 0.024857479768002937,
+                      0.024857479768002937, 0.024857479768002937, 0.0062685994124186285,
+                      0.0062685994124186285, 0.0062685994124186285, 0.0062685994124186285,
+                      0.0062685994124186285, 0.0062685994124186285, 0.0062685994124186285,
+                      0.0062685994124186285, 0.012014600439171672, 0.012014600439171672,
+                      0.012014600439171672, 0.012014600439171672, 0.012014600439171672,
+                      0.012014600439171672, 0.012014600439171672, 0.012014600439171672,
+                      0.012014600439171672, 0.012014600439171672, 0.012014600439171672,
+                      0.012014600439171672, 0.012014600439171672, 0.012014600439171672,
+                      0.012014600439171672, 0.012014600439171672, 0.012014600439171672,
+                      0.012014600439171672, 0.012014600439171672, 0.012014600439171672,
+                      0.012014600439171672, 0.012014600439171672, 0.012014600439171672,
+                      0.012014600439171672 };
+        T X_3[58] = { -0.61368146959170899, 0, 0,
+                      0, 0, 0.61368146959170899,
+                      -0.87768712325767839, -0.87768712325767839, -0.87768712325767839,
+                      -0.87768712325767839, 0, 0,
+                      0, 0, 0.87768712325767839,
+                      0.87768712325767839, 0.87768712325767839, 0.87768712325767839,
+                      -0.56411080702003003, -0.56411080702003003, -0.56411080702003003,
+                      -0.56411080702003003, 0.56411080702003003, 0.56411080702003003,
+                      0.56411080702003003, 0.56411080702003003, -0.87009978466197602,
+                      -0.87009978466197602, -0.87009978466197602, -0.87009978466197602,
+                      0.87009978466197602, 0.87009978466197602, 0.87009978466197602,
+                      0.87009978466197602, -0.93853042186467173, -0.93853042186467173,
+                      -0.93853042186467173, -0.93853042186467173, -0.43226790263086223,
+                      -0.43226790263086223, -0.43226790263086223, -0.43226790263086223,
+                      -0.43226790263086223, -0.43226790263086223, -0.43226790263086223,
+                      -0.43226790263086223, 0.43226790263086223, 0.43226790263086223,
+                      0.43226790263086223, 0.43226790263086223, 0.43226790263086223,
+                      0.43226790263086223, 0.43226790263086223, 0.43226790263086223,
+                      0.93853042186467173, 0.93853042186467173, 0.93853042186467173,
+                      0.93853042186467173 };
+        T Y_3[58] = { 0, -0.61368146959170899, 0,
+                      0, 0.61368146959170899, 0,
+                      -0.87768712325767839, 0, 0,
+                      0.87768712325767839, -0.87768712325767839, -0.87768712325767839,
+                      0.87768712325767839, 0.87768712325767839, -0.87768712325767839,
+                      0, 0, 0.87768712325767839,
+                      -0.56411080702003003, -0.56411080702003003, 0.56411080702003003,
+                      0.56411080702003003, -0.56411080702003003, -0.56411080702003003,
+                      0.56411080702003003, 0.56411080702003003, -0.87009978466197602,
+                      -0.87009978466197602, 0.87009978466197602, 0.87009978466197602,
+                      -0.87009978466197602, -0.87009978466197602, 0.87009978466197602,
+                      0.87009978466197602, -0.43226790263086223, -0.43226790263086223,
+                      0.43226790263086223, 0.43226790263086223, -0.93853042186467173,
+                      -0.93853042186467173, -0.43226790263086223, -0.43226790263086223,
+                      0.43226790263086223, 0.43226790263086223, 0.93853042186467173,
+                      0.93853042186467173, -0.93853042186467173, -0.93853042186467173,
+                      -0.43226790263086223, -0.43226790263086223, 0.43226790263086223,
+                      0.43226790263086223, 0.93853042186467173, 0.93853042186467173,
+                      -0.43226790263086223, -0.43226790263086223, 0.43226790263086223,
+                      0.43226790263086223 };
+        T Z_3[58] = { 0, 0, -0.61368146959170899,
+                      0.61368146959170899, 0, 0,
+                      0, -0.87768712325767839, 0.87768712325767839,
+                      0, -0.87768712325767839, 0.87768712325767839,
+                      -0.87768712325767839, 0.87768712325767839, 0,
+                      -0.87768712325767839, 0.87768712325767839, 0,
+                      -0.56411080702003003, 0.56411080702003003, -0.56411080702003003,
+                      0.56411080702003003, -0.56411080702003003, 0.56411080702003003,
+                      -0.56411080702003003, 0.56411080702003003, -0.87009978466197602,
+                      0.87009978466197602, -0.87009978466197602, 0.87009978466197602,
+                      -0.87009978466197602, 0.87009978466197602, -0.87009978466197602,
+                      0.87009978466197602, -0.43226790263086223, 0.43226790263086223,
+                      -0.43226790263086223, 0.43226790263086223, -0.43226790263086223,
+                      0.43226790263086223, -0.93853042186467173, 0.93853042186467173,
+                      -0.93853042186467173, 0.93853042186467173, -0.43226790263086223,
+                      0.43226790263086223, -0.43226790263086223, 0.43226790263086223,
+                      -0.93853042186467173, 0.93853042186467173, -0.93853042186467173,
+                      0.93853042186467173, -0.43226790263086223, 0.43226790263086223,
+                      -0.43226790263086223, 0.43226790263086223, -0.43226790263086223,
+                      0.43226790263086223 };
+
+        pnts_n[6] = 58;
+        for ( int pnt_i = 0; pnt_i < 58; pnt_i++ )
+        {
+            weights[6][pnt_i] = W_3[pnt_i] * ref_vol;
+            pnts[6][pnt_i][0] = X_3[pnt_i];
+            pnts[6][pnt_i][1] = Y_3[pnt_i];
+            pnts[6][pnt_i][2] = Z_3[pnt_i];
+        };
+
+=== __init_prism: order 6 (IM_TRIANGLE(6) x 4-pt Gauss, 48 pts) ===
+Manual context: insert after `if ( max_order == 5 ) return;` and before the throw;
+end the block with `if ( max_order == 6 ) return;`. Triangle weights are the getfem
+ones multiplied by 2 (sum to one, as in the 18/21-point blocks above), Gauss weights
+divided by 2 (sum to one); the product sums to one = ref_vol; z is the outer loop:
+
+        //order 6 - direct product of IM_TRIANGLE(6) (12 points) and 4-point Gauss
+        //rule on [-1, 1] (48 points); triangle weights are the getfem ones multiplied
+        //by 2 (sum to one as in the blocks above), Gauss weights divided by 2 (sum to
+        //one), so the product sums to one = ref_vol
+        T WT_5[12] = { 0.050844906370206819, 0.050844906370206819, 0.050844906370206819,
+                       0.11678627572637937, 0.11678627572637937, 0.11678627572637937,
+                       0.082851075618373571, 0.082851075618373571, 0.082851075618373571,
+                       0.082851075618373571, 0.082851075618373571, 0.082851075618373571 };
+        T XT_5[12] = { 0.063089014491502227, 0.063089014491502227, 0.87382197101699555,
+                       0.24928674517091043, 0.24928674517091043, 0.50142650965817914,
+                       0.053145049844816945, 0.053145049844816945, 0.31035245103378439,
+                       0.31035245103378439, 0.63650249912139867, 0.63650249912139867 };
+        T YT_5[12] = { 0.063089014491502227, 0.87382197101699555, 0.063089014491502227,
+                       0.24928674517091043, 0.50142650965817914, 0.24928674517091043,
+                       0.31035245103378439, 0.63650249912139867, 0.053145049844816945,
+                       0.63650249912139867, 0.053145049844816945, 0.31035245103378439 };
+        T WG_5[4] = { 0.17392742256872692, 0.32607257743127305, 0.32607257743127305, 0.17392742256872692 };
+        T ZG_5[4] = { -0.86113631159405257, -0.33998104358485626, 0.33998104358485626, 0.86113631159405257 };
+        pnts_n[6] = 48;
+        for ( int iz = 0; iz < 4; ++iz )
+            for ( int it = 0; it < 12; ++it )
+            {
+                const int pnt_i = iz * 12 + it;
+                weights[6][pnt_i] = WT_5[it] * WG_5[iz] * ref_vol;
+                pnts[6][pnt_i][0] = XT_5[it];
+                pnts[6][pnt_i][1] = YT_5[it];
+                pnts[6][pnt_i][2] = ZG_5[iz];
+            };
+
+=== __init_tetrahedron: order-5 c/d swap fix (existing block, symbolic) ===
+Replace the X_4/Y_4/Z_4 initializer lines of the existing order-5 block (W_4 is
+unchanged). Appendix B's point table swaps c/d for the two 4-point orbits relative
+to cubature/TETRA_5.IM: the weight-h orbit must use d = 1 - 3a and the weight-i
+orbit must use c = 1 - 3b. Verified exact through degree 5 with this assembly:
+
+        //NOTE appendix B point table swaps c/d for the two 4-point orbits relative to
+        //cubature/TETRA_5.IM (weight-h orbit uses d = 1 - 3a, weight-i orbit uses
+        //c = 1 - 3b); rule is exact through degree 5 with the corrected assembly
+        T X_4[15] = { 1. / 4., a, d, a, a, b, c, b, b, e, e, f, e, f, f };
+        T Y_4[15] = { 1. / 4., a, a, d, a, b, b, c, b, e, f, e, f, e, f };
+        T Z_4[15] = { 1. / 4., a, a, a, d, b, b, b, c, f, e, e, f, f, e };
+
+Numeric record of the corrected arrays (.17g):
+        // X_4[15] = { 0.25, 0.31979362782962989, 0.040619116511110234,
+                       0.31979362782962989, 0.31979362782962989, 0.091971078052723032,
+                       0.72408676584183096, 0.091971078052723032, 0.091971078052723032,
+                       0.056350832689629149, 0.056350832689629149, 0.4436491673103708,
+                       0.056350832689629149, 0.4436491673103708, 0.4436491673103708 };
+        // Y_4[15] = { 0.25, 0.31979362782962989, 0.31979362782962989,
+                       0.040619116511110234, 0.31979362782962989, 0.091971078052723032,
+                       0.091971078052723032, 0.72408676584183096, 0.091971078052723032,
+                       0.056350832689629149, 0.4436491673103708, 0.056350832689629149,
+                       0.4436491673103708, 0.056350832689629149, 0.4436491673103708 };
+        // Z_4[15] = { 0.25, 0.31979362782962989, 0.31979362782962989,
+                       0.31979362782962989, 0.040619116511110234, 0.091971078052723032,
+                       0.091971078052723032, 0.091971078052723032, 0.72408676584183096,
+                       0.4436491673103708, 0.056350832689629149, 0.056350832689629149,
+                       0.4436491673103708, 0.4436491673103708, 0.056350832689629149 };
+        // W_4[15] = { 0.019753086419753086, 0.011511367871045397, 0.011511367871045397,
+                       0.011511367871045397, 0.011511367871045397, 0.01198951396316977,
+                       0.01198951396316977, 0.01198951396316977, 0.01198951396316977,
+                       0.0088183421516754845, 0.0088183421516754845, 0.0088183421516754845,
+                       0.0088183421516754845, 0.0088183421516754845, 0.0088183421516754845 };
+
+==============================================================================
+VERIFICATION REPORT
+==============================================================================
+== LINE order 6 (4-pt Gauss on [-1,1], measure 2): 4 pts, claimed degree 6
+   weight sum = 2.000000000000000e+00 (measure 2.000000000000000e+00, diff +0.000e+00)
+   degree 0: max|err| = 0.000e+00 [PASS] worst=None
+   degree 1: max|err| = 0.000e+00 [PASS] worst=None
+   degree 2: max|err| = 0.000e+00 [PASS] worst=None
+   degree 3: max|err| = 0.000e+00 [PASS] worst=None
+   degree 4: max|err| = 0.000e+00 [PASS] worst=None
+   degree 5: max|err| = 0.000e+00 [PASS] worst=None
+   degree 6: max|err| = 0.000e+00 [PASS] worst=None
+   degree 7: max|err| = 0.000e+00 [exact-beyond-claim] worst=None
+   degree 8: max|err| = 1.161e-02 [breaks] worst=(8,)
+   verdict: USABLE
+
+== QUAD order 6 (4x4 tensor of 4-pt Gauss, measure 4): 16 pts, claimed degree 6
+   weight sum = 4.000000000000000e+00 (measure 4.000000000000000e+00, diff -4.441e-16)
+   degree 0: max|err| = 4.441e-16 [PASS] worst=(0, 0)
+   degree 1: max|err| = 0.000e+00 [PASS] worst=None
+   degree 2: max|err| = 0.000e+00 [PASS] worst=None
+   degree 3: max|err| = 0.000e+00 [PASS] worst=None
+   degree 4: max|err| = 0.000e+00 [PASS] worst=None
+   degree 5: max|err| = 0.000e+00 [PASS] worst=None
+   degree 6: max|err| = 5.551e-17 [PASS] worst=(2, 4)
+   degree 7: max|err| = 0.000e+00 [exact-beyond-claim] worst=None
+   degree 8: max|err| = 2.322e-02 [breaks] worst=(0, 8)
+   verdict: USABLE
+
+== TRIANGLE order 6 (getfem IM_TRIANGLE(6), measure 0.5): 12 pts, claimed degree 6
+   weight sum = 5.000000000000000e-01 (measure 5.000000000000000e-01, diff +0.000e+00)
+   degree 0: max|err| = 0.000e+00 [PASS] worst=None
+   degree 1: max|err| = 0.000e+00 [PASS] worst=None
+   degree 2: max|err| = 0.000e+00 [PASS] worst=None
+   degree 3: max|err| = 0.000e+00 [PASS] worst=None
+   degree 4: max|err| = 0.000e+00 [PASS] worst=None
+   degree 5: max|err| = 8.674e-19 [PASS] worst=(1, 4)
+   degree 6: max|err| = 3.469e-18 [PASS] worst=(0, 6)
+   degree 7: max|err| = 2.751e-06 [breaks] worst=(0, 7)
+   degree 8: max|err| = 4.882e-06 [breaks] worst=(0, 8)
+   verdict: USABLE
+
+   tetra interiority: min coord 0.0329863295731736, max coord-sum 0.967013670426826
+== TETRA order 6 (getfem IM_TETRAHEDRON(6), measure 1/6): 24 pts, claimed degree 6
+   weight sum = 1.666666666666667e-01 (measure 1.666666666666667e-01, diff +0.000e+00)
+   degree 0: max|err| = 0.000e+00 [PASS] worst=None
+   degree 1: max|err| = 0.000e+00 [PASS] worst=None
+   degree 2: max|err| = 3.469e-18 [PASS] worst=(0, 0, 2)
+   degree 3: max|err| = 1.735e-18 [PASS] worst=(0, 0, 3)
+   degree 4: max|err| = 2.602e-18 [PASS] worst=(0, 0, 4)
+   degree 5: max|err| = 8.674e-19 [PASS] worst=(0, 0, 5)
+   degree 6: max|err| = 4.337e-19 [PASS] worst=(0, 0, 6)
+   degree 7: max|err| = 3.168e-06 [breaks] worst=(0, 0, 7)
+   degree 8: max|err| = 1.004e-05 [breaks] worst=(0, 0, 8)
+   verdict: USABLE
+
+   hexa mapped-seed cross-check vs commented rows: OK
+== HEXAHEDRON order-6 slot (getfem IM_HEXAHEDRON(9), measure 8): 58 pts, claimed degree 9
+   weight sum = 8.000000000000000e+00 (measure 8.000000000000000e+00, diff +0.000e+00)
+   degree 0: max|err| = 0.000e+00 [PASS] worst=None
+   degree 1: max|err| = 0.000e+00 [PASS] worst=None
+   degree 2: max|err| = 4.441e-16 [PASS] worst=(0, 0, 2)
+   degree 3: max|err| = 0.000e+00 [PASS] worst=None
+   degree 4: max|err| = 3.331e-16 [PASS] worst=(0, 2, 2)
+   degree 5: max|err| = 0.000e+00 [PASS] worst=None
+   degree 6: max|err| = 4.441e-16 [PASS] worst=(0, 0, 6)
+   degree 7: max|err| = 0.000e+00 [PASS] worst=None
+   degree 8: max|err| = 4.441e-16 [PASS] worst=(0, 0, 8)
+   degree 9: max|err| = 0.000e+00 [PASS] worst=None
+   degree 10: max|err| = 8.460e-03 [breaks] worst=(0, 0, 10)
+   degree 11: max|err| = 0.000e+00 [exact-beyond-claim] worst=None
+   verdict: USABLE
+
+== PRISM order 6 (IM_TRIANGLE(6) x 4-pt Gauss, measure 1): 48 pts, claimed degree 6
+   weight sum = 1.000000000000000e+00 (measure 1.000000000000000e+00, diff +0.000e+00)
+   degree 0: max|err| = 0.000e+00 [PASS] worst=None
+   degree 1: max|err| = 0.000e+00 [PASS] worst=None
+   degree 2: max|err| = 0.000e+00 [PASS] worst=None
+   degree 3: max|err| = 0.000e+00 [PASS] worst=None
+   degree 4: max|err| = 0.000e+00 [PASS] worst=None
+   degree 5: max|err| = 1.735e-18 [PASS] worst=(1, 4, 0)
+   degree 6: max|err| = 6.939e-18 [PASS] worst=(0, 6, 0)
+   degree 7: max|err| = 5.501e-06 [breaks] worst=(0, 7, 0)
+   degree 8: max|err| = 5.805e-03 [breaks] worst=(0, 0, 8)
+   verdict: USABLE
+
+   TETRA_5 corrected symbolic arrays == .IM orbit expansion: OK
+== TETRA order 5 (corrected c/d orbit assembly, measure 1/6): 15 pts, claimed degree 5
+   weight sum = 1.666666666666667e-01 (measure 1.666666666666667e-01, diff +0.000e+00)
+   degree 0: max|err| = 0.000e+00 [PASS] worst=None
+   degree 1: max|err| = 0.000e+00 [PASS] worst=None
+   degree 2: max|err| = 1.735e-18 [PASS] worst=(0, 1, 1)
+   degree 3: max|err| = 4.337e-19 [PASS] worst=(0, 1, 2)
+   degree 4: max|err| = 3.253e-19 [PASS] worst=(0, 2, 2)
+   degree 5: max|err| = 8.674e-19 [PASS] worst=(0, 0, 5)
+   degree 6: max|err| = 1.262e-05 [breaks] worst=(0, 0, 6)
+   degree 7: max|err| = 3.515e-05 [breaks] worst=(0, 0, 7)
+   verdict: USABLE
+

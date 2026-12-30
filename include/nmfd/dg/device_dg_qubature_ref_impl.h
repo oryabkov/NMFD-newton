@@ -362,10 +362,10 @@ void device_dg_qubature_ref<T, Memory, Dim>::init(
 {
     if ( poly_order > NMFD_DG_MAX_POLY_ORDER )
         throw std::runtime_error( "device_dg_qubature_ref::init: poly_order <= NMFD_DG_MAX_POLY_ORDER is violated" );
-    if ( vol_qub_order > poly_order * 2 )
-        throw std::runtime_error( "device_dg_qubature_ref::init: vol_qub_order <= poly_order*2 is violated" );
-    if ( faces_qub_order > poly_order * 2 + 1 )
-        throw std::runtime_error( "device_dg_qubature_ref::init: faces_qub_order <= poly_order*2+1 is violated" );
+    if ( vol_qub_order > NMFD_DG_MAX_POLY_ORDER * 2 + 1 )
+        throw std::runtime_error( "device_dg_qubature_ref::init: vol_qub_order <= NMFD_DG_MAX_POLY_ORDER*2+1 is violated" );
+    if ( faces_qub_order > NMFD_DG_MAX_POLY_ORDER * 2 + 1 )
+        throw std::runtime_error( "device_dg_qubature_ref::init: faces_qub_order <= NMFD_DG_MAX_POLY_ORDER*2+1 is violated" );
 
     using elem_reference_t  = mesh::gmsh_mesh_elem_reference<T, Dim>;
     using qub_reference_t   = mesh::cubature_reference<NMFD_DG_MAX_POLY_ORDER * 2 + 1, T, Dim>;
@@ -376,8 +376,8 @@ void device_dg_qubature_ref<T, Memory, Dim>::init(
     this->faces_qub_order    = faces_qub_order;
     polylen                  = detail::polylen( Dim, poly_order );
     max_basis_size           = polylen;
-    qubature_max_pnts_n      = mesh::get_cubature_reference_max_pnts_n( poly_order * 2 );
-    face_qubature_max_pnts_n = mesh::get_face_cubature_reference_max_pnts_n( poly_order * 2 + 1 );
+    qubature_max_pnts_n      = mesh::get_cubature_reference_max_pnts_n( vol_qub_order );
+    face_qubature_max_pnts_n = mesh::get_face_cubature_reference_max_pnts_n( faces_qub_order );
 
     elems_n  = device_mesh.own_elems_range.n;
     elems_i0 = device_mesh.own_elems_range.i0;

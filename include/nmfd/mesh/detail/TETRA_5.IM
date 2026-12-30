@@ -1,0 +1,31 @@
+% Copyright (C) 2017-2026 Yves Renard.
+%
+% This file is a part of GetFEM
+%
+% GetFEM  is  free software;  you  can  redistribute  it  and/or modify it
+% under  the  terms  of the  GNU  Lesser General Public License as published
+% by  the  Free Software Foundation;  either version 3 of the License,  or
+% (at your option) any later version along with the GCC Runtime Library
+% Exception either version 3.1 or (at your option) any later version.
+% This program  is  distributed  in  the  hope  that it will be useful,  but
+% WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+% or  FITNESS  FOR  A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+% License and GCC Runtime Library Exception for more details.
+% You  should  have received a copy of the GNU Lesser General Public License
+% along  with  this program. If not, see https://www.gnu.org/licenses/.
+% Integration formulae of order 5 on a tetrahedron with 15 points
+% double precision only
+NAME = IM_TETRAHEDRON(5)
+N = 3
+GEOTRANS = GT_PK(3,1)
+NBPT = 4
+0, 0.25, 0.25, 0.25, 0.019753086419753086
+1, 0.31979362782962991, 0.31979362782962991, 0.31979362782962991, 0.011511367871045398   % full symmetric 4 points
+1, 0.091971078052723033, 0.091971078052723033, 0.091971078052723033, 0.01198951396316977 % full symmetric 4 points
+1, 0.056350832689629156, 0.056350832689629156, 0.44364916731037084, 0.008818342151675485 % full symmetric 6 points
+NBF = 4
+IM_TRIANGLE(5)
+IM_TRIANGLE(5)
+IM_TRIANGLE(5)
+IM_TRIANGLE(5)
+
